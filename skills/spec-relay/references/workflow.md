@@ -131,8 +131,9 @@ example a wrong path or an example value. If in doubt, use `state request-change
 node scripts/relay.mjs state amend specs/001-slug --by "<user>" --reason "Example value replaced" --confirm <code>
 ```
 
-Evidence and review rounds stay; only failed reviews count towards the limit. The run goes back to `implementing`, because the
-independent review has to cover the final files; tell the reviewer what was amended.
+Evidence and review rounds stay; only failed reviews count towards the limit. The run
+goes back to `implementing`, because the independent review has to cover the final
+files; tell the reviewer what was amended.
 
 ### Runs from an older version
 
