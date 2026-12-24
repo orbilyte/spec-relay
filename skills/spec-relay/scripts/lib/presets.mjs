@@ -103,7 +103,7 @@ export const PRESETS = {
     limits: { maxTaskMinutes: 30 },
     roles: {
       ...roles('claude', 'claude-opus-5-6', 'claude-sonnet-5-6', 'high', 'high'),
-      implementer: { harness: 'opencode', model: 'orbilyte/qwen4-local', reasoning: 'high' }
+      implementer: { harness: 'opencode', model: 'orbilyte/qwen4-local', reasoning: 'low' }
     }
   }
 }

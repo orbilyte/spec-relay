@@ -59,7 +59,7 @@ merge per field: project over global over preset.
 | `claude` | `claude` | `claude-opus-5-5` (high) | `claude-sonnet-5-5` (high) |
 | `opencode-orca` | `opencode` (OpenRouter) | `openrouter/moonshotai/kimi-k3.1-pro` (high) | `openrouter/deepseek/deepseek-v4.1-flash-1214` (high) |
 | `codex` | `codex` | `gpt-6.3-astra` (high) | `gpt-6.2-sol` (medium) |
-| `qwen4-local` | `claude`, implementer `opencode`; runs in Orca | `claude-opus-5-6` (high) | `orbilyte/qwen4-local` (high) / `claude-sonnet-5-6` (high) |
+| `qwen4-local` | `claude`, implementer `opencode`; runs in Orca | `claude-opus-5-6` (high) | `orbilyte/qwen4-local` (low) / `claude-sonnet-5-6` (high) |
 
 Each preset includes the role-specific model presets for its harness; the
 fallback mapping for a non-native harness uses these same per-harness model
@@ -124,7 +124,8 @@ node scripts/relay.mjs config set --scope project --preset qwen4-local --impleme
   running Ollama (`ollama/...`) or LM Studio (`lmstudio/...`) on its default port.
   Define any other OpenAI-compatible server in your OpenCode config, see
   <https://opencode.ai/docs/models/>.
-- **Reasoning:** the preset uses `high`. Orca refuses a level it cannot confirm
+- **Reasoning:** the preset uses `low`. In a small test (two tasks, repeated) it was as
+  accurate as `high` and usually faster. Orca refuses a level it cannot confirm
   for your model; then start the worker without `--effort`.
 - **Time limit:** the preset allows 30 minutes per task. Change it with
   `config set --max-task-minutes <n>`. 15 was too short: a flawless task took 25.

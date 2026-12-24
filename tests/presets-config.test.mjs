@@ -73,7 +73,7 @@ test('qwen4-local preset splits planner/reviewer, coordinator and implementer, a
     planner: opus,
     reviewer: opus,
     coordinator: { harness: 'claude', model: 'claude-sonnet-5-6', reasoning: 'high' },
-    implementer: { harness: 'opencode', model: 'orbilyte/qwen4-local', reasoning: 'high' }
+    implementer: { harness: 'opencode', model: 'orbilyte/qwen4-local', reasoning: 'low' }
   })
   for (const reasoning of ['low', 'high', 'xhigh']) {
     assert.equal(applyConfigOverride(config, { roles: { implementer: { reasoning } } }).roles.implementer.reasoning, reasoning)
