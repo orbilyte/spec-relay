@@ -59,7 +59,7 @@ Output of `routeRole`/`route --role`:
 | `version` | `1` | State schema version |
 | `feature` | string | Feature name |
 | `phase` | enum | `intake`, `spec_draft`, `planned`, `implementing`, `reviewing`, `validated`, `blocked`, `escalated`, `done`; `spec_approved` only in state files of older versions |
-| `previousPhase` | string \| null | Phase to resume to after blockers are resolved |
+| `previousPhase` | string \| null | Phase to resume to after blockers or an escalation are resolved |
 | `specRevisions` | number | Count of `request_changes` events |
 | `reviewRounds` | number | Review verdicts recorded |
 | `maxReviewRounds` | number | Default 2, configurable 1–10 |
@@ -67,7 +67,7 @@ Output of `routeRole`/`route --role`:
 | `approvedFiles` | `{ file: sha256 }` \| null | Approved content of `spec.md`, `plan.md` and `tasks.md` (task checkboxes ignored); missing in state files of older versions |
 | `evidenceFrom` | number | Index of the first evidence entry since the last requested change; earlier entries stay in the log but no longer count |
 | `assumptions[]` | `{ text, kind, at }` | Technical defaults (`technical-default` for technical blocks) |
-| `blockers[]` | `{ id, kind, reason, status: open\|resolved, decision, rationale, at, resolvedAt? }` | Product/access/dependency blockers; resolved entries carry decision + rationale |
+| `blockers[]` | `{ id, kind, reason, status: open\|resolved, decision, rationale, at, resolvedAt? }` | Product/access/dependency blockers and escalations (`escalation`); resolved entries carry decision + rationale |
 | `evidence[]` | `{ id, kind, summary, command?, result?, status?, check?, content?, files?, path?, url?, at }` | Kinds: `test`, `command`, `file`, `diff`, `review`, `report`, `pull-request`; test/command require command+result+status; file/diff require files; review with `check` (`spec` or `plan`) requires status and stores the checked `content` as hashes; pull-request requires `url`, or status `deviation` with the reason as summary |
 | `reviews[]` | `{ round, verdict: pass\|needs_fix, note, at }` | Review history (`note` required for needs_fix) |
 | `history[]` | `{ at, event, phase, note? }` | Audit trail |
@@ -80,7 +80,7 @@ Output of `routeRole`/`route --role`:
 | `request_changes` | spec_draft, planned, implementing, reviewing, validated | spec_draft | increments `specRevisions`; clears the approval, resets `reviewRounds` and sets `evidenceFrom` |
 | `block` technical | any active | unchanged | records an assumption |
 | `block` product/access/dependency | any active | blocked | stores `previousPhase`; creates blocker `Bn` |
-| `resolve_blocker` | blocked | blocked or previousPhase | requires decision + rationale; `id` needed if several open; resumes when last resolved |
+| `resolve_blocker` | blocked, escalated | unchanged or previousPhase | requires decision + rationale; `id` needed if several open; resumes when last resolved; resets `reviewRounds` if the review limit was reached |
 | `plan_ready` | spec_draft | planned | fails `blocked` with open blockers, `files_missing` without spec, plan or tasks, `check_required` after a failed or outdated spec check |
 | `approve_spec` | planned | planned | fails `blocked` with open blockers, `check_required` without a plan check of the current files or with an outdated spec check; records approval and content |
 | `start_implementation` | planned, validated | implementing | from `validated` it resets `reviewRounds`, so a new review is due; fails `approval_required` without approval or if an approved file changed, `blocked` with open blockers |
@@ -88,14 +88,14 @@ Output of `routeRole`/`route --role`:
 | `add_evidence` | any active | unchanged | validates evidence kind-specific fields; a check only in `spec_draft` (`spec`) or `planned` (`spec`, `plan`), also while blocked from there; a second `fail` since the last requested change moves to blocked, after that `check_limit`; `pull-request` only in `validated` |
 | `submit_review` | implementing | reviewing | fails `evidence_required` without test/command/file/diff evidence |
 | `review_result` pass | reviewing | validated | requires verification evidence (test/command pass or deviation) |
-| `review_result` needs_fix | reviewing | implementing (round < max) or escalated (round >= max) | requires findings note |
+| `review_result` needs_fix | reviewing | implementing (round < max) or escalated (round >= max) | requires findings note; the escalation opens a blocker with the findings |
 | `finish` | validated | done | requires full DoD; else `dod_incomplete` |
-| `escalate` | any active | escalated | user decision needed |
+| `escalate` | any active | escalated | stores `previousPhase` and opens a blocker with the reason |
 
 From `implementing` on, `add_evidence`, `submit_review`, `review_result` and
 `finish` fail with `approval_required` if an approved file changed.
 
-Terminal phases (`done`, `escalated`) reject further transitions with
+`escalated` only accepts `resolve_blocker`; the terminal phase `done` rejects every transition with
 `invalid_transition`. Unknown events fail with `invalid_event`.
 
 ## Definition of Done (`evaluateDefinitionOfDone`)

@@ -42,7 +42,9 @@ Invariants (covered by `tests/state.test.mjs` and `relay smoke`):
    (approved files unchanged, tasks.md all checked, verification evidence, review
    pass, report evidence, pull request or documented deviation, no open blockers)
    moves to `done`.
-5. `done` and `escalated` are terminal for transitions.
+5. `done` is terminal. `escalated` accepts only `resolve_blocker` with decision and
+   rationale and returns to `implementing` after failed reviews, otherwise to the
+   phase before `escalate`; approval and earlier findings stay.
 6. `state.json` is durable: save/load mid-workflow preserves phase, approval,
    blockers, assumptions, evidence, reviews and history.
 7. `request_changes` clears the approval; earlier evidence no longer counts.

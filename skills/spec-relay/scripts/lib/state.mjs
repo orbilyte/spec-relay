@@ -46,9 +46,10 @@ const CHECKS = {
 }
 const MAX_FAILED_CHECKS = 2
 const TASK_LINE = /^([ \t]*[-*][ \t]+)\[([ xX])\](?=[ \t])/gm
+// Both wait for the user and return to previousPhase after the last decision.
+const PAUSED_PHASES = ['blocked', 'escalated']
 const APPROVAL_BOUND_PHASES = ['implementing', 'reviewing', 'validated']
 const APPROVAL_BOUND_EVENTS = ['add_evidence', 'submit_review', 'review_result', 'finish']
-const TERMINAL_PHASES = new Set(['done', 'escalated'])
 
 export function createState(feature, { maxReviewRounds = DEFAULT_LIMITS.maxReviewRounds, now = new Date().toISOString() } = {}) {
   return {
@@ -186,7 +187,7 @@ function requireCurrentCheck(state, check, documents, action) {
 }
 
 function openBlocker(state, kind, reason, now) {
-  if (state.phase !== 'blocked') state.previousPhase = state.phase
+  if (!PAUSED_PHASES.includes(state.phase)) state.previousPhase = state.phase
   state.phase = 'blocked'
   const blocker = {
     id: `B${state.blockers.length + 1}`,
@@ -199,6 +200,18 @@ function openBlocker(state, kind, reason, now) {
   }
   state.blockers.push(blocker)
   return blocker
+}
+
+/** Stops the run until the user decides; the blocker holds the reason and later the decision. */
+function escalate(state, reason, now) {
+  const blocker = openBlocker(state, 'escalation', reason, now)
+  state.phase = 'escalated'
+  return blocker
+}
+
+/** The phase a run is in, or was in when it paused. */
+function activePhase(state) {
+  return PAUSED_PHASES.includes(state.phase) ? state.previousPhase : state.phase
 }
 
 export function parseTasks(markdown) {
@@ -273,21 +286,30 @@ export function evaluateDefinitionOfDone(state, { documents = {} } = {}) {
   return { ok: checks.every((check) => check.ok), checks, tasks }
 }
 
-/** Brings a state file of an older version up to date. */
-function upgradeState(state) {
+/** Brings a state file of an older version up to date. Changes and returns the given state. */
+export function upgradeState(state, now = new Date().toISOString()) {
   for (const list of ['evidence', 'blockers', 'assumptions', 'reviews']) {
     if (!Array.isArray(state[list])) state[list] = []
+  }
+  // An escalation used to be final: no blocker to resolve and no phase to return to.
+  if (state.phase === 'escalated' && !state.blockers.some((blocker) => blocker.kind === 'escalation')) {
+    const last = state.history.at(-1)
+    state.phase =
+      last?.event === 'review_result'
+        ? 'implementing'
+        : state.previousPhase || state.history.findLast((entry) => !PAUSED_PHASES.includes(entry.phase))?.phase || 'intake'
+    escalate(state, last?.note || 'escalated by workflow', last?.at || now)
   }
   // The approval used to cover only the spec and came before the plan. A running
   // build keeps it; before the build, spec and plan are approved together.
   for (const key of ['phase', 'previousPhase']) {
     if (state[key] === 'spec_approved') state[key] = 'spec_draft'
   }
-  const phase = state.phase === 'blocked' ? state.previousPhase : state.phase
-  if (!state.approvedFiles && ['spec_draft', 'planned'].includes(phase)) {
+  if (!state.approvedFiles && ['spec_draft', 'planned'].includes(activePhase(state))) {
     state.approvedAt = null
     state.approvedBy = null
   }
+  return state
 }
 
 /**
@@ -303,16 +325,20 @@ export function transition(previousState, event, { now = new Date().toISOString(
     fail('invalid_event', `Unknown event "${event.type}". Available: ${EVENTS.join(', ')}`)
   }
   const state = structuredClone(previousState)
-  upgradeState(state)
   const payload = event.payload || {}
   let result = { event: event.type }
 
-  if (TERMINAL_PHASES.has(state.phase)) {
-    fail('invalid_transition', `Workflow is already finished in phase "${state.phase}"`, { phase: state.phase, event: event.type })
+  if (state.phase === 'done') {
+    fail('invalid_transition', 'Workflow is already finished', { phase: state.phase, event: event.type })
+  }
+  if (state.phase === 'escalated' && event.type !== 'resolve_blocker') {
+    fail('invalid_transition', 'Workflow is escalated: ask the user, then record their decision with "state resolve-blocker"', {
+      phase: state.phase,
+      event: event.type
+    })
   }
 
-  const activePhase = state.phase === 'blocked' ? state.previousPhase : state.phase
-  if (APPROVAL_BOUND_PHASES.includes(activePhase) && APPROVAL_BOUND_EVENTS.includes(event.type)) {
+  if (APPROVAL_BOUND_PHASES.includes(activePhase(state)) && APPROVAL_BOUND_EVENTS.includes(event.type)) {
     requireApprovedFiles(state, documents)
   }
 
@@ -364,7 +390,7 @@ export function transition(previousState, event, { now = new Date().toISOString(
       requireNoOpenBlockers(state, 'starting implementation')
       requirePhase(state, ['planned', 'validated'], event.type)
       requireApprovedFiles(state, documents)
-      requireCurrentCheck(state, 'plan', documents, 'starting implementation')
+      if (!reopened) requireCurrentCheck(state, 'plan', documents, 'starting implementation')
       state.phase = 'implementing'
       if (reopened) state.reviewRounds = 0
       result.next = 'coordinator implements tasks with the cheap model and records evidence'
@@ -479,9 +505,10 @@ export function transition(previousState, event, { now = new Date().toISOString(
         result.action = 'validated'
         result.next = 'open the pull request, record it and the report as evidence, then state finish; never merge'
       } else if (round >= state.maxReviewRounds) {
-        state.phase = 'escalated'
+        state.phase = 'implementing'
+        result.blocker = escalate(state, `No pass in review #${state.reviews.length}: ${note}`, now)
         result.action = 'escalated'
-        result.next = 'review rounds exhausted; escalate to the user with concrete findings'
+        result.next = 'review rounds exhausted; show the user the findings, then resolve_blocker with their decision'
       } else {
         state.phase = 'implementing'
         result.action = 'fix'
@@ -492,7 +519,7 @@ export function transition(previousState, event, { now = new Date().toISOString(
       break
     }
     case 'resolve_blocker': {
-      requirePhase(state, ['blocked'], event.type)
+      requirePhase(state, PAUSED_PHASES, event.type)
       const decision = typeof payload.decision === 'string' ? payload.decision.trim() : ''
       const rationale = typeof payload.rationale === 'string' ? payload.rationale.trim() : ''
       if (!decision) fail('invalid_payload', 'resolve_blocker needs a non-empty "decision"')
@@ -519,10 +546,13 @@ export function transition(previousState, event, { now = new Date().toISOString(
       result.remainingOpenBlockers = remaining
       if (remaining === 0) {
         state.phase = state.previousPhase || 'intake'
+        // The review rounds were used up; the user's decision allows new ones.
+        if (state.phase === 'implementing' && state.reviewRounds >= state.maxReviewRounds) state.reviewRounds = 0
         state.previousPhase = null
         result.resumed = true
         result.next = `blocker resolved; continue from ${state.phase}`
       } else {
+        if (!openBlockers(state).some((item) => item.kind === 'escalation')) state.phase = 'blocked'
         result.resumed = false
         result.next = 'resolve the remaining open blockers with decision and rationale'
       }
@@ -563,9 +593,9 @@ export function transition(previousState, event, { now = new Date().toISOString(
     }
     case 'escalate': {
       const reason = typeof payload.reason === 'string' && payload.reason.trim() ? payload.reason.trim() : 'escalated by workflow'
-      state.phase = 'escalated'
+      result.blocker = escalate(state, reason, now)
       result.reason = reason
-      result.next = 'report the concrete blocker to the user'
+      result.next = 'report the concrete blocker to the user, then resolve_blocker with their decision'
       break
     }
     default:
@@ -643,11 +673,13 @@ export function loadState(featureDir) {
     }
     throw err
   }
+  let state
   try {
-    return JSON.parse(raw)
+    state = JSON.parse(raw)
   } catch (err) {
     throw new RelayError('state_invalid', `Invalid JSON in ${file}: ${err.message}`)
   }
+  return upgradeState(state)
 }
 
 export function saveState(featureDir, state) {
@@ -698,8 +730,8 @@ export function describeState(state) {
   for (const entry of state.evidence || []) {
     lines.push(`  evidence ${entry.id} [${entry.kind}${entry.check ? `:${entry.check}` : ''}${entry.status ? `/${entry.status}` : ''}]: ${entry.summary}${entry.url ? ` ${entry.url}` : ''}`)
   }
-  for (const review of state.reviews) {
-    lines.push(`  review #${review.round}: ${review.verdict}${review.note ? ` - ${review.note}` : ''}`)
+  for (const [index, review] of state.reviews.entries()) {
+    lines.push(`  review #${index + 1}: ${review.verdict}${review.note ? ` - ${review.note}` : ''}`)
   }
   return lines.join('\n')
 }

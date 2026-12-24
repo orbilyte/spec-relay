@@ -18,7 +18,8 @@ import {
   saveState,
   statePath,
   stateStatus,
-  transition
+  transition,
+  upgradeState
 } from '../skills/spec-relay/scripts/lib/state.mjs'
 import { RelayError } from '../skills/spec-relay/scripts/lib/errors.mjs'
 
@@ -397,7 +398,8 @@ test('code that has to change after the review goes back to the build and needs 
   state = apply(apply(state, 'submit_review').state, 'review_result', { verdict: 'pass' }).state
   assert.equal(apply(state, 'finish').state.phase, 'done')
   expectCode(() => apply(validated, 'start_implementation', {}, { ...DOCS, 'plan.md': '# Other\n' }), 'approval_required')
-  assert.equal(apply(legacy(validated, 'validated'), 'start_implementation').state.phase, 'implementing')
+  // Also in a state file from before the plan check.
+  assert.equal(apply({ ...legacy(validated, 'validated'), evidence: [] }, 'start_implementation').state.phase, 'implementing')
 })
 
 test('every later step refuses a plan that changed after the approval', () => {
@@ -510,7 +512,7 @@ test('a check result can be recorded while its questions are open blockers', () 
 function legacy(state, phase) {
   const { approvedFiles, evidenceFrom, ...old } = structuredClone(state)
   for (const entry of old.evidence) delete entry.content
-  return { ...old, phase, approvedAt: NOW, approvedBy: 'user' }
+  return upgradeState({ ...old, phase, approvedAt: NOW, approvedBy: 'user' })
 }
 
 test('older state files: a running build continues, a build that has not started needs the new approval', () => {
@@ -536,6 +538,121 @@ test('older state files: a running build continues, a build that has not started
   assert.equal(apply(apply(state, 'approve_spec').state, 'start_implementation').state.phase, 'implementing')
   // Finished stays finished.
   expectCode(() => apply(legacy(state, 'done'), 'request_changes'), 'invalid_transition')
+})
+
+const DECISION = { decision: 'Fix the header, skip the footer', rationale: 'User decided after reading the findings' }
+
+function toEscalated(feature) {
+  let state = apply(addTest(toImplementing(feature)), 'submit_review').state
+  state = apply(state, 'review_result', { verdict: 'needs_fix', note: 'src/a.ts:3 header missing' }).state
+  state = apply(state, 'submit_review').state
+  return apply(state, 'review_result', { verdict: 'needs_fix', note: 'src/a.ts:3 still missing' }).state
+}
+
+test('two failed reviews: the decision of the user leads back to the build with fresh rounds and the same approval', () => {
+  const escalated = toEscalated('030-demo')
+  assert.equal(escalated.phase, 'escalated')
+  assert.match(escalated.blockers[0].reason, /src\/a\.ts:3 still missing/)
+  // Nothing goes on without a decision and its reason.
+  for (const payload of [{}, { decision: 'go on' }, { rationale: 'because' }]) {
+    expectCode(() => apply(escalated, 'resolve_blocker', payload), 'invalid_payload')
+  }
+  for (const [type, payload] of [
+    ['submit_review'],
+    ['start_implementation'],
+    ['request_changes', { note: 'x' }],
+    ['add_evidence', { kind: 'report', summary: 'x' }],
+    ['add_assumption', { text: 'x' }],
+    ['block', { kind: 'product', reason: 'x' }],
+    ['escalate', { reason: 'x' }]
+  ]) {
+    expectCode(() => apply(escalated, type, payload), 'invalid_transition')
+  }
+
+  const { state, result } = apply(escalated, 'resolve_blocker', DECISION)
+  assert.equal(result.resumed, true)
+  assert.equal(state.phase, 'implementing')
+  assert.equal(state.previousPhase, null)
+  assert.equal(state.reviewRounds, 0)
+  assert.equal(state.approvedAt, NOW)
+  assert.deepEqual(state.approvedFiles, escalated.approvedFiles)
+  // Findings and decision stay visible.
+  assert.match(describeState(state), /header missing[\s\S]*still missing/)
+  assert.match(renderBlockersMarkdown(state), /still missing \| Fix the header, skip the footer/)
+
+  // Two new rounds, then the user again. The log numbers all reviews in order.
+  let again = apply(state, 'submit_review').state
+  again = apply(again, 'review_result', { verdict: 'needs_fix', note: 'src/a.ts:9' }).state
+  assert.equal(again.phase, 'implementing')
+  assert.match(describeState(again), /review #3: needs_fix - src\/a\.ts:9/)
+  again = apply(again, 'submit_review').state
+  const twice = apply(again, 'review_result', { verdict: 'needs_fix', note: 'src/a.ts:9' }).state
+  assert.equal(twice.phase, 'escalated')
+  assert.match(twice.blockers[1].reason, /review #4/)
+  assert.equal(apply(again, 'review_result', { verdict: 'pass' }).state.phase, 'validated')
+
+  // The approval still holds only for the approved plan; another plan goes through request_changes.
+  expectCode(() => apply(state, 'submit_review', {}, { ...DOCS, 'plan.md': '# Other\n' }), 'approval_required')
+  assert.equal(apply(state, 'request_changes', { note: 'other plan' }).state.phase, 'spec_draft')
+})
+
+test('a manual escalation returns to the phase it came from', () => {
+  const validated = addPullRequest(addReport(toValidated('031-demo')))
+  const reviewing = apply(addTest(toImplementing('031-demo')), 'submit_review').state
+  for (const from of [createState('031-demo', { now: NOW }), toApproved('031-demo'), toImplementing('031-demo'), reviewing, validated]) {
+    const escalated = apply(from, 'escalate', { reason: 'missing staging access' }).state
+    assert.equal(escalated.phase, 'escalated')
+    const { state } = apply(escalated, 'resolve_blocker', DECISION)
+    assert.equal(state.phase, from.phase)
+    assert.equal(state.approvedAt, from.approvedAt)
+  }
+  // Only used-up review rounds start again: one failed review before stays counted.
+  const oneFailed = apply(reviewing, 'review_result', { verdict: 'needs_fix', note: 'src/a.ts:3' }).state
+  const back = apply(apply(oneFailed, 'escalate', { reason: 'x' }).state, 'resolve_blocker', DECISION).state
+  assert.equal(back.reviewRounds, 1)
+  // The passed review still counts.
+  const resumed = apply(apply(validated, 'escalate', { reason: 'x' }).state, 'resolve_blocker', DECISION).state
+  assert.equal(apply(resumed, 'finish').state.phase, 'done')
+
+  // From a blocked phase every open question needs its own decision.
+  let state = apply(toImplementing('031-demo'), 'block', { kind: 'access', reason: 'API key' }).state
+  state = apply(state, 'escalate', { reason: 'cannot go on' }).state
+  expectCode(() => apply(state, 'resolve_blocker', DECISION), 'invalid_payload')
+  state = apply(state, 'resolve_blocker', { ...DECISION, id: 'B1' }).state
+  assert.equal(state.phase, 'escalated')
+  assert.equal(apply(state, 'resolve_blocker', DECISION).state.phase, 'implementing')
+})
+
+test('older escalated state files can go on, with the phase taken from the history', () => {
+  /** What the CLI wrote before: no blocker for the escalation and no phase to return to. */
+  const old = (state) => ({ ...state, previousPhase: null, blockers: state.blockers.slice(0, -1) })
+  const resume = (state) => apply(upgradeState(structuredClone(state)), 'resolve_blocker', DECISION).state
+
+  const reviewed = resume(old(toEscalated('032-demo')))
+  assert.equal(reviewed.phase, 'implementing')
+  assert.equal(reviewed.reviewRounds, 0)
+  assert.match(reviewed.blockers[0].reason, /still missing/)
+  for (const from of [toPlanned('032-demo'), addTest(toImplementing('032-demo'))]) {
+    assert.equal(resume(old(apply(from, 'escalate', { reason: 'x' }).state)).phase, from.phase)
+  }
+  // Escalated while blocked: both questions need a decision, and the phase was kept.
+  const blocked = apply(toImplementing('032-demo'), 'block', { kind: 'access', reason: 'API key' }).state
+  blocked.history.push({ at: NOW, event: 'escalate', phase: 'escalated', note: 'cannot go on' })
+  const both = upgradeState({ ...blocked, phase: 'escalated' })
+  assert.deepEqual(both.blockers.map((b) => b.reason), ['API key', 'cannot go on'])
+  // Upgrading again adds nothing, also when only the first question is left.
+  const left = apply(both, 'resolve_blocker', { ...DECISION, id: 'B2' }).state
+  assert.equal(upgradeState(structuredClone(left)).blockers.length, 2)
+  assert.equal(left.phase, 'blocked')
+  assert.equal(both.blockers[1].at, NOW)
+  assert.equal(resume(left).phase, 'implementing')
+  // An approval of the spec alone still does not start a build.
+  const specOnly = apply(createState('032-demo', { now: NOW }), 'spec_draft').state
+  specOnly.history.push({ at: NOW, event: 'approve_spec', phase: 'spec_approved' }, { at: NOW, event: 'escalate', phase: 'escalated', note: 'x' })
+  const draft = resume({ ...specOnly, phase: 'escalated', approvedAt: NOW, approvedFiles: undefined })
+  assert.equal(draft.phase, 'spec_draft')
+  assert.equal(draft.approvedAt, null)
+  assert.equal(resume({ ...specOnly, phase: 'escalated', history: [] }).phase, 'intake')
 })
 
 test('escalate stops any active phase and unknown events are rejected', () => {
@@ -604,6 +721,10 @@ test('state file save/load round-trip writes state.json and blockers.md and resu
     assert.equal(resumed.phase, 'done')
     saveState(dir, resumed)
     assert.equal(loadState(dir).phase, 'done')
+    // Loading already shows what an older escalated run waits for.
+    saveState(dir, { ...toEscalated('009-demo'), blockers: [], previousPhase: null })
+    assert.equal(openBlockerCount(loadState(dir)), 1)
+    saveState(dir, resumed)
     const status = stateStatus(resumed)
     assert.equal(status.phase, 'done')
     assert.equal(status.openBlockers, 0)

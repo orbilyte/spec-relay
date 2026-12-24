@@ -18,7 +18,7 @@
 | Pull request, after the review passed | `state evidence --kind pull-request --url <link> ...` | link recorded, or a deviation with its reason; never merged |
 | Definition of Done | `state dod <feature-dir>` | approved files unchanged, tasks checked, verification evidence, review PASS, report, pull request, no blockers |
 | Done | `state finish <feature-dir>` | only with complete DoD |
-| Escalated | second needs-fix, or `state escalate --reason "..."` | concrete blocker report to the user |
+| Escalated | second needs-fix, or `state escalate --reason "..."` | the user's decision, recorded with `state resolve-blocker` |
 
 ## Blocker gate
 
@@ -121,7 +121,8 @@ Older `state.json` files keep working, nothing needs to be converted:
 | `implementing`, `reviewing`, `validated` | continues under the old approval, without the content lock; `finish` asks for the pull request |
 | `spec_approved` (plan not written) | `plan-ready`, plan check, then approve spec and plan together |
 | `planned` | a recorded plan check counts; approve spec and plan together, then start |
-| `done`, `escalated` | unchanged |
+| `escalated` | record the user's decision with `resolve-blocker`; it returns to the phase found in the history |
+| `done` | unchanged |
 
 ## Checks with fresh context
 
@@ -221,6 +222,26 @@ file-related findings. The implementer fixes, records new evidence, and calls
 `submit-review` again. Maximum 2 review rounds (configurable 1–10 via
 `limits.maxReviewRounds`); the second needs-fix sets phase `escalated` and is
 reported to the user with the findings.
+
+## After an escalation
+
+The run stands still in `escalated` until the user has decided. Show the findings
+of both reviews, what was tried, and two or three options with your
+recommendation. Then record what the user decided and why:
+
+```sh
+node scripts/relay.mjs state resolve-blocker specs/001-slug \
+  --decision "Drop the footer, fix only the header" --rationale "User: the footer is not needed in v1"
+```
+
+- After two failed reviews the run returns to `implementing` with two new review
+  rounds; after `state escalate` it returns to the phase it came from and
+  keeps the count.
+- The approval stays valid. If the decision changes the spec, the plan or the
+  tasks, run `state request-changes` next.
+- Findings and decision stay in `state.json` and `blockers.md`.
+- Never record a decision the user did not make. The command cannot tell the
+  difference, so an own decision here would be a false entry.
 
 ## Pull request
 

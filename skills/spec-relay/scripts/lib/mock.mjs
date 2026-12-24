@@ -176,7 +176,13 @@ export async function runSmoke({ preset = 'opencode-orca' } = {}) {
     assert.equal(step.state.phase, 'escalated')
     assert.equal(step.state.reviewRounds, 2)
     expectError(() => apply(step.state, 'submit_review'), 'invalid_transition')
-    scenarios.push({ name: 'max_rounds_escalates', ok: true, summary: 'two needs-fix rounds escalate after 2 rounds' })
+    expectError(() => apply(step.state, 'resolve_blocker'), 'invalid_payload')
+    state = apply(step.state, 'resolve_blocker', { decision: 'Fix it like this', rationale: 'User decided' }).state
+    assert.equal(state.phase, 'implementing')
+    assert.equal(state.reviewRounds, 0)
+    state = apply(state, 'submit_review').state
+    assert.equal(apply(state, 'review_result', { verdict: 'pass' }).state.phase, 'validated')
+    scenarios.push({ name: 'max_rounds_escalates', ok: true, summary: 'two needs-fix rounds escalate; the decision of the user leads back to the build' })
   }
 
   // 4. Approval gate, blocker gate (decision + rationale) and resume.

@@ -24,7 +24,7 @@ All commands accept `--json` and emit `{ ok: true, ... }` or
 | `state evidence` | `<feature-dir> --kind test\|command\|file\|diff\|review\|report\|pull-request --summary <text>` plus `--command --result --status` (test/command), `--files a,b` (file/diff), `--check spec\|plan --status` (review), `--url` or `--status deviation` (pull-request), `--path` | appends evidence `En` |
 | `state dod` | `<feature-dir> [--tasks <tasks.md>]` | `dod { ok, checks[], tasks }` (defaults to `<feature-dir>/tasks.md`) |
 | `state finish` | `<feature-dir> [--tasks <tasks.md>]` | evaluates DoD and transitions validated → done or `dod_incomplete` |
-| `state escalate` | `<feature-dir> --reason <text>` | phase escalated |
+| `state escalate` | `<feature-dir> --reason <text>` | phase escalated; `state resolve-blocker` records the user's decision and resumes |
 | `state event` | `<feature-dir> --event <type> [--payload <json>]` | generic transition |
 | `smoke` | `--preset <name>` | offline mock dry run, `scenarios[]`, `route` |
 | `setup` | `--preset <name> --harness <auto\|...> --scope global\|project --with-speckit --project-dir --config` | writes config, optionally initializes Spec Kit |
