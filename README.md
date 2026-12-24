@@ -33,7 +33,7 @@ Spec Relay gives each model the part it is good at and keeps the progress in fil
 | **3. Check** | fresh Claude Sonnet 5.6 session | It confirmed that the building model can do every task as written. |
 | **4. Approve** | **you** | You approved spec and plan together. This is the only approval. |
 | **5. Build** | fast model | At least one test, command, file or diff is recorded as evidence. |
-| **6. Review** | strong model | It read the actual diff and answered `PASS`. Findings go back to step 5. If the second review also fails, the run stops and you get the findings. |
+| **6. Review** | strong model | It read the actual diff and answered `PASS`. Findings go back to step 5. If the second review also fails, the run stops, you get the findings and decide how it goes on. |
 | **7. Pull request** | fast model | The pull request is open and its link is recorded. **Merging is up to you.** |
 | **8. Finish** | command line tool | All tasks are checked, verification is recorded, the review passed, the report and the pull request are recorded, the approved files are unchanged, no blocker is open. |
 

@@ -178,6 +178,8 @@ test('dogfood spec artifacts exist and every task is checked', () => {
   assert.match(constitution, /Spec Relay Constitution/)
   assert.match(constitution, /Evidence, Not Claims/)
   assert.match(constitution, /Blocker Gate/)
+  assert.match(constitution, /spec and the checked\s+plan together/)
+  assert.match(constitution, /never\s+merges/)
   const tasks = read('specs/001-spec-relay/tasks.md')
   assert.match(tasks, /- \[x\] T001/)
   assert.match(tasks, /- \[x\] T048/)

@@ -18,7 +18,7 @@ Läuft in Claude Code, Codex, OpenCode und Orca. Dies ist die Kurzfassung, alles
 3. **Gegenlesen:** Eine frische Sitzung mit Claude Sonnet 5.6, die den Chat nicht kennt und nur lesen darf, sucht Lücken in Plan und Aufgaben. Ohne diese Prüfung ist keine Freigabe möglich. Große oder riskante Specs liest sie zusätzlich, bevor der Plan entsteht. Klare Lücken werden behoben, offene Fragen gehen an dich. Fällt die Wiederholung auch durch, entscheidest du.
 4. **Freigeben:** Du bekommst eine kurze Übersicht und gibst Spec und Plan zusammen frei, einmal. Danach arbeitet der Agent ohne Rückfragen. Er meldet sich nur bei einer offenen Produktentscheidung, fehlendem Zugang, einer Abhängigkeit von außen oder nach zwei nicht bestandenen Prüfungen.
 5. **Bauen:** Das schnelle Modell setzt um und hält Tests, Befehle und Änderungen als Beleg fest.
-6. **Prüfen:** Das starke Modell liest den tatsächlichen Diff. Funde gehen zurück. Fällt auch die zweite Prüfung durch, hält der Ablauf an und du bekommst die Funde.
+6. **Prüfen:** Das starke Modell liest den tatsächlichen Diff. Funde gehen zurück. Fällt auch die zweite Prüfung durch, hält der Ablauf an. Du bekommst die Funde und entscheidest, wie es weitergeht.
 7. **Pull Request:** Der Agent öffnet ihn und hält den Link fest. Gemergt wird nie automatisch, das machst du. Gibt es kein Remote, muss er den Grund dafür festhalten.
 8. **Abschließen:** Erst wenn alle Aufgaben, Belege, Prüfung, Bericht und Pull Request vorliegen, ist das Feature fertig.
 

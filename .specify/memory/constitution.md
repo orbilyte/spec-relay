@@ -4,12 +4,13 @@
 
 ### I. Explicit Approval and Blocker Gate (NON-NEGOTIABLE)
 Feature work moves from spec to code only after the user explicitly approves the
-spec. Before autonomous implementation starts, all real blockers are clarified
-(missing access or credentials, unclear product decisions, dependencies,
-contradictory requirements) in an explicit blocker list with status, decision
-and rationale (`state.json` + `blockers.md`). Product decisions are never
-assumed silently; only purely technical, easily reversible defaults may
-continue as documented assumptions.
+spec and the checked plan together, once. The approval holds for exactly that
+content; a later change needs a new one. Before the approval, all real blockers
+are clarified (missing access or credentials, unclear product decisions,
+dependencies, contradictory requirements) in an explicit blocker list with
+status, decision and rationale (`state.json` + `blockers.md`). Product decisions
+are never assumed silently; only purely technical, easily reversible defaults
+may continue as documented assumptions.
 
 ### II. Evidence, Not Claims
 Agents never invent files, APIs, commands or test results. Actual code/state is
@@ -27,10 +28,11 @@ after at most two autonomous review rounds the workflow escalates to the user
 with a concrete blocker. No endless loops.
 
 ### IV. Autonomous Completion with Durable State
-After spec approval the skill continues autonomously until the Definition of
-Done is complete and verified: all Spec Kit tasks checked, tests/checks green
-(or documented deviations), independent review PASS, final report with
-evidence, no open blockers. Progress is persisted in machine-readable
+After the approval the skill continues autonomously until the pull request is
+open and the Definition of Done is complete and verified: all Spec Kit tasks
+checked, tests/checks green (or documented deviations), independent review PASS,
+pull request (or documented deviation), final report with evidence, no open
+blockers. The skill never merges; that is the user's step. Progress is persisted in machine-readable
 `specs/<feature>/state.json` so compaction, interruption or restart resumes
 correctly without restarting or forgetting steps. Only real product/access/
 dependency blockers or an exhausted review loop interrupt the user.
@@ -63,4 +65,4 @@ This constitution guides the Spec Relay repository. Amendments require a clear
 rationale and a corresponding update to the spec and tests. Every feature must
 pass offline tests, the mock smoke run and the Orca plugin checks before merge.
 
-**Version**: 2.0.0 | **Ratified**: 2026-12-16 | **Last Amended**: 2026-12-16
+**Version**: 2.1.0 | **Ratified**: 2026-12-16 | **Last Amended**: 2026-12-24

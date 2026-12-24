@@ -145,7 +145,8 @@ one approval of spec and plan. Everything after that runs without them.
   file-referenced findings with evidence. `NEEDS_FIX` requires findings; the
   implementer fixes, records new evidence and resubmits. Maximum **2 review
   rounds** (`limits.maxReviewRounds`); a second needs-fix escalates to the user
-  with concrete points. No endless loops.
+  with concrete points. Only their decision resumes the run, never your own:
+  `state resolve-blocker` (`references/workflow.md`, "After an escalation").
 - `state review --verdict pass|needs_fix [--note "..."]`; a pass moves to
   `validated` and requires test/command evidence with status pass or deviation.
 
