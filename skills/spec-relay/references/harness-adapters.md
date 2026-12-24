@@ -64,6 +64,10 @@ Which scope should the spec cover?
 Reply with the number or the option label.
 ```
 
+The approval of spec and plan uses the same adapters. An Orca worker puts the
+whole approval request into `orca orchestration ask`, ends the turn and continues
+when Orca delivers the answer (`workflow.md`, "Approval request").
+
 Keep questions batched (up to ~4), include a recommended option where one
 exists, and never silently pick a product answer.
 

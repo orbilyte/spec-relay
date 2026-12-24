@@ -31,21 +31,23 @@ Try the full workflow offline:
 node skills/spec-relay/scripts/relay.mjs smoke --json
 ```
 
-Drive a feature state through every gate:
+Drive a feature state through every gate. `spec.md`, `plan.md` and `tasks.md` must
+exist before `plan-ready`, and all tasks must be ticked off before `finish`:
 
 ```sh
 relay state init specs/001-demo
 relay state spec-draft specs/001-demo
 relay state block specs/001-demo --kind product --reason "CSV or PDF?"
 relay state resolve-blocker specs/001-demo --decision "CSV" --rationale "User confirmed CSV for v1"
-relay state approve specs/001-demo --by user
 relay state plan-ready specs/001-demo
 relay state evidence specs/001-demo --kind review --check plan --status pass --summary "no findings"
+relay state approve specs/001-demo --by user
 relay state start-implement specs/001-demo
 relay state evidence specs/001-demo --kind test --summary "unit tests" \
   --command "node --test tests/*.test.mjs" --result "32 passed" --status pass
 relay state submit-review specs/001-demo
 relay state review specs/001-demo --verdict pass
+relay state evidence specs/001-demo --kind pull-request --summary "Demo" --url https://github.com/acme/shop/pull/7
 relay state evidence specs/001-demo --kind report --summary "Final report: result, evidence, assumptions, open points"
 relay state dod specs/001-demo --tasks specs/001-demo/tasks.md
 relay state finish specs/001-demo --tasks specs/001-demo/tasks.md

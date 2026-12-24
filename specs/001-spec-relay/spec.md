@@ -23,18 +23,19 @@ and finishes only when the Definition of Done is complete.
 to verify that work is actually done.
 
 **Independent Test**: Run `relay smoke` offline and drive `relay state ...`
-through intake → spec → blocker resolution → approval → implementation with
-evidence → review → DoD → finish; verify the gates refuse missing approval,
-open blockers, missing evidence and incomplete DoD.
+through intake → spec → blocker resolution → plan → plan check → approval →
+implementation with evidence → review → pull request → DoD → finish; verify the
+gates refuse missing or outdated approval, open blockers, missing evidence and
+incomplete DoD.
 
 **Acceptance Scenarios**:
 
 1. **Given** a feature request, **When** intake runs, **Then** the skill asks structured questions covering scope, behavior, exceptions, acceptance criteria and open decisions using the host question adapter or numbered-text fallback.
 2. **Given** an open product/access/dependency blocker, **When** approval, `plan_ready` or `start_implementation` is attempted, **Then** it fails with `blocked`; resolving requires a non-empty decision and rationale, updates `blockers.md` and resumes only after the last open blocker is resolved.
-3. **Given** an unapproved spec, **When** `start_implementation` is attempted, **Then** it fails with `approval_required`.
+3. **Given** a spec and plan that are not approved, or that changed after the approval, **When** `start_implementation` or a later step is attempted, **Then** it fails with `approval_required`; ticked tasks are not a change.
 4. **Given** implementation work, **When** `submit_review` is attempted without evidence, **Then** it fails with `evidence_required`; a `pass` review requires test/command evidence with status `pass` or `deviation`; `needs_fix` requires file-referenced findings.
 5. **Given** a NEEDS_FIX verdict, **When** the cheap implementer fixes and resubmits, **Then** a second review decides; a second NEEDS_FIX escalates to the user instead of looping.
-6. **Given** a reviewed implementation, **When** `state finish` runs, **Then** it only succeeds when all tasks in `tasks.md` are checked, verification evidence exists, review passed, report evidence is recorded and no blocker is open (`done`); otherwise `dod_incomplete`.
+6. **Given** a reviewed implementation, **When** `state finish` runs, **Then** it only succeeds when all tasks in `tasks.md` are checked, verification evidence exists, review passed, report evidence and the pull request (or a deviation with its reason) are recorded and no blocker is open (`done`); otherwise `dod_incomplete`.
 7. **Given** an interrupted or restarted session, **When** the skill runs `state show`, **Then** it resumes from persisted phase, evidence, blockers and reviews in `state.json` without losing progress.
 8. **Given** a technical reversible default, **When** blocked as `technical`, **Then** it is recorded as an assumption and work continues.
 
@@ -156,7 +157,7 @@ plugin validate/test/check; README covers all sections.
 - Project config selects a preset → clean preset base without global tweaks.
 - Multiple open blockers → `resolve-blocker --id Bn` required; resume only after last resolution.
 - Review never passes → escalation after `maxReviewRounds` (default 2).
-- Tasks file missing/unchecked, missing report or verification evidence → `finish` fails `dod_incomplete`.
+- Tasks file missing/unchecked, missing report, pull request or verification evidence → `finish` fails `dod_incomplete`.
 - Invalid config JSON/keys/harness → explicit `config_invalid`.
 
 ## Requirements *(mandatory)*
@@ -166,14 +167,14 @@ plugin validate/test/check; README covers all sections.
 - **FR-001**: The package MUST ship a standard Agent Skill at `skills/spec-relay/SKILL.md` with valid `name: spec-relay`/description frontmatter, `references/` and `scripts/` (progressive disclosure) that works in Claude, Codex, OpenCode and Orca without core dependency on one harness.
 - **FR-002**: The core workflow MUST be generic; Spec Kit is the default spec engine, not a name/functional lock-in.
 - **FR-003**: The workflow MUST ask informed clarifying questions via the host adapter (Claude `AskUserQuestion`, OpenCode `question`, Orca `orchestration ask --options`/item `--ask/--option` when available, numbered-text fallback).
-- **FR-004**: The workflow MUST create Spec Kit spec/plan/tasks artifacts and require explicit spec approval before implementation.
+- **FR-004**: The workflow MUST create Spec Kit spec/plan/tasks artifacts and require one explicit approval of spec, plan and tasks together before implementation.
 - **FR-005**: Before implementation, real blockers (product, access, dependency, contradictions) MUST be recorded in an explicit list (`state.json` + `blockers.md`) with status, decision and rationale; implementation/approval/plan gates MUST refuse while blockers are open.
 - **FR-006**: Technical, easily reversible defaults MUST be recordable as assumptions without blocking.
 - **FR-007**: Implementation MUST require evidence: test/command evidence requires command, result and status (pass/fail/deviation); file/diff evidence requires files; `submit_review` requires evidence; a `pass` review requires verification evidence.
 - **FR-008**: The review loop MUST be independent of the implementer summary (inspect diff/files/evidence, re-run or sample checks), return PASS or NEEDS_FIX with concrete file-referenced findings (required for NEEDS_FIX), and escalate after at most 2 rounds (`maxReviewRounds`).
-- **FR-009**: Definition of Done MUST include: all `tasks.md` tasks checked, verification evidence pass or documented deviation, review PASS, report evidence, no open blockers. `state finish` MUST enforce DoD and be the only path to `done`.
+- **FR-009**: Definition of Done MUST include: all `tasks.md` tasks checked, verification evidence pass or documented deviation, review PASS, report evidence, pull request link or documented deviation, unchanged approved files, no open blockers. `state finish` MUST enforce DoD and be the only path to `done`.
 - **FR-010**: Durable state in `specs/<feature>/state.json` MUST hold phase, approval, blockers, assumptions, evidence, reviews and history so the workflow resumes after compaction/interruption/restart.
-- **FR-011**: After approval, the skill MUST work autonomously until DoD is verified, fixing errors itself; only real blockers or exhausted review rounds escalate; no routine intermediate questions.
+- **FR-011**: After approval, the skill MUST work autonomously until DoD is verified, fixing errors itself; only an open product decision, missing access, an outside dependency or exhausted review rounds interrupt the user; no routine intermediate questions.
 - **FR-012**: Config MUST live at `~/.config/spec-relay/config.json` (overridable via `SPEC_RELAY_CONFIG`, XDG respected), with project `.spec-relay.json` overriding global and presets.
 - **FR-013**: Config MUST support top-level `harness: auto|claude|codex|opencode|orca` (auto detection from running host, then installed CLIs, then safe unknown fallback; explicit override with warning fallback when unavailable) and per-role `harness|model|reasoning`.
 - **FR-014**: Built-in presets MUST exist for Claude, OpenCode/Orca and Codex using verified model IDs with per-harness role model presets; custom models/providers including OpenRouter MUST be accepted.
@@ -189,7 +190,9 @@ plugin validate/test/check; README covers all sections.
 - **FR-024**: README MUST document purpose/verified-completion problem, harness selection (auto/override, capability matrix, no fake cross-harness), installation in Claude/OpenCode-Orca/Codex, config with `harness`, presets, custom OpenRouter, plugin, blockers/evidence/DoD/resume, security/limits and MIT license (English main + German summary).
 - **FR-025**: All names/titles/paths/plugin texts/links MUST use `spec-relay` / "Spec Relay"; Spec Kit's own `speckit-*` integration files stay as generated.
 - **FR-026**: No secrets, no paid-call test dependencies, no unnecessary build dependencies; MIT license retained.
-- **FR-027**: A fresh context without the chat MUST check plan and tasks before implementation, and `spec.md` before approval if the spec is large or risky. The checker can only read. `start_implementation` MUST fail with `check_required` without a recorded plan check. Each check runs at most twice (`check_limit`); a second failure opens a product blocker for the user.
+- **FR-027**: A fresh context without the chat MUST check plan and tasks before the approval, and `spec.md` before the plan is ready if the spec is large or risky. The checker can only read. `approve_spec` MUST fail with `check_required` without a plan check of the current files. A check may fail at most twice per requested change (`check_limit`); the second failure opens a product blocker for the user.
+- **FR-028**: The approval MUST record the content of `spec.md`, `plan.md` and `tasks.md` and hold for exactly that content; ticking tasks off is not a change. `request_changes` MUST lead back to the spec draft from every active phase without open blockers, and make the approval, outdated checks and earlier results due again. State files from older versions MUST keep working.
+- **FR-029**: After a passed review the coordinator MUST open a pull request and record its link; where none is possible, a deviation with its reason. If the code has to change after the review, `start_implementation` MUST lead back to the build and require a new review. The skill MUST never merge.
 
 ### Key Entities
 
@@ -199,7 +202,7 @@ plugin validate/test/check; README covers all sections.
 - **HostInfo**: configured, host, source (config/detected/installed-fallback/safe-fallback), availableHarnesses, capabilities, warnings.
 - **RoleRoute**: configured assignment, host, execution mode/target/model/command, effective model, notes.
 - **BlockerMirror**: `blockers.md` table with open/resolved, decision, rationale + assumptions.
-- **DoD**: checks tasks_complete, verification_evidence, independent_review, report_recorded, no_open_blockers.
+- **DoD**: checks approval_current, tasks_complete, verification_evidence, independent_review, report_recorded, pull_request, no_open_blockers.
 
 ## Success Criteria *(mandatory)*
 

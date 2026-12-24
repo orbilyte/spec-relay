@@ -7,15 +7,16 @@
 | Intake | `state init <feature-dir>` | informed clickable questions answered |
 | Spec draft | `state spec-draft` | short, testable `spec.md` written with Spec Kit |
 | Spec check, only large or risky specs | `state evidence --kind review --check spec ...` | findings fixed, questions are blockers |
-| Changes requested | `state request-changes --note "..."` | spec revised and presented again |
 | Blocked | `state block --kind product\|access\|dependency --reason "..."` | every blocker resolved with decision + rationale (`state resolve-blocker`) |
-| Spec approved | `state approve --by <user>` | explicit user approval only; no open blockers |
-| Plan/tasks | `state plan-ready` (after Spec Kit `plan.md`, `tasks.md`) | tasks ordered and testable |
-| Plan check, always | `state evidence --kind review --check plan ...` | recorded and not failed |
-| Implementation | `state start-implement` | refused before approval, with open blockers or without the plan check |
+| Plan/tasks | `state plan-ready` (after Spec Kit `plan.md`, `tasks.md`) | tasks ordered and testable; refused if a file is missing or a spec check is due |
+| Plan check, always | `state evidence --kind review --check plan ...` | recorded for the current files and not failed |
+| Approval of spec and plan | `state approve --by <user>` | explicit user approval only; no open blockers; plan check done |
+| Changes requested, any time before `done`; resolve open blockers first | `state request-changes --note "..."` | back to the spec draft: revise, `plan-ready`, checks, approval |
+| Implementation | `state start-implement` | refused without approval, with open blockers or if an approved file changed |
 | Implementation work | `state evidence --kind test\|command\|file\|diff ...` | real files read, tests executed, evidence recorded |
 | Review | `state submit-review` (needs evidence), then `state review --verdict pass\|needs_fix` | PASS → `validated`; max 2 rounds then `escalated` |
-| Definition of Done | `state dod <feature-dir>` | tasks checked, verification evidence, review PASS, report, no blockers |
+| Pull request, after the review passed | `state evidence --kind pull-request --url <link> ...` | link recorded, or a deviation with its reason; never merged |
+| Definition of Done | `state dod <feature-dir>` | approved files unchanged, tasks checked, verification evidence, review PASS, report, pull request, no blockers |
 | Done | `state finish <feature-dir>` | only with complete DoD |
 | Escalated | second needs-fix, or `state escalate --reason "..."` | concrete blocker report to the user |
 
@@ -39,9 +40,88 @@ node scripts/relay.mjs state block specs/001-slug --kind technical --reason "Use
   With several open blockers pass `--id B1` etc.
 - Purely technical, easily reversible defaults are recorded as assumptions via
   `--kind technical` (or `state assume --text "..."`) — they do not block.
-- `approve`, `plan-ready` and `start-implement` fail with `blocked` while any
-  blocker is open; `start-implement` also fails with `approval_required` before
-  explicit approval.
+- `plan-ready`, `approve` and `start-implement` fail with `blocked` while any
+  blocker is open.
+
+## Approval request
+
+The user approves once, for spec and plan together. Ask after the plan check,
+in the user's language, and keep it to one screen. Plain words, no internal
+terms; leave out what does not apply, but never a risk.
+
+```md
+## Approval: <feature>
+
+**Goal:** <one or two sentences: what will work afterwards, and for whom>
+
+**Will be built**
+- <behavior the user can see or check>
+
+**Will not be built**
+- <what stays out, so nobody expects it>
+
+**Tasks**
+| # | Task | Model |
+|---|---|---|
+| T001 | <result in plain words> | <implementer model> |
+
+Afterwards <reviewer model> reviews the code independently.
+
+**Checks:** <plan check: result and what was fixed; spec check: result, or why it was not needed>
+**Assumptions:** <recorded technical defaults that matter to the user>
+**Risks:** <what could go wrong or is hard to undo, and how the plan handles it>
+
+Files: `specs/001-slug/spec.md`, `plan.md`, `tasks.md`
+
+If you approve, I build, test and get the review without further questions, push
+the branch and open a pull request. I do not merge it.
+```
+
+Take the models from `route --role implementer` and `route --role reviewer`,
+using the effective one. Group the tasks if there are more than about ten. Offer
+two options: **Approve** and **Request changes**.
+
+**As an Orca worker** the user does not see your chat. Put the whole request
+into the question, then end the turn:
+
+```sh
+orca orchestration ask --question "<approval request>" --options "Approve,Request changes"
+```
+
+Orca wakes you with the answer; continue from there without another prompt. Only
+the user's own decision counts, also when the coordinator passes it on. If the
+answer does not say that the user decided, ask back.
+
+### What the approval covers
+
+`state approve` stores a hash of `spec.md`, `plan.md` and `tasks.md`. Ticking
+tasks off (`[ ]` to `[x]`) does not count as a change; everything else does, also
+new tasks, for example from `speckit-converge`. After a change, `start-implement`,
+`evidence`, `submit-review`, `review` and `finish` fail with `approval_required`
+and name the file. Then either restore the approved content or, if the change is
+needed:
+
+1. `state request-changes --note "..."`, also in the middle of the build.
+2. Revise the spec or the plan and untick every task that has to be done again,
+   then `state plan-ready`.
+3. Repeat the plan check if one of the three files changed, and the spec check if
+   there was one and `spec.md` changed. The commands refuse an outdated check.
+4. Ask for the approval again and say first what changed.
+
+Tests, report, pull request and reviews from before the change stay in the log but
+no longer count, and the review rounds start at zero. If a pull request is already
+open, update it and record its link again.
+
+### Runs from an older version
+
+Older `state.json` files keep working, nothing needs to be converted:
+
+| Phase in the file | How it goes on |
+|---|---|
+| `implementing`, `reviewing`, `validated` | continues under the old approval, without the content lock; `finish` asks for the pull request |
+| `spec_approved` (plan not written) | `plan-ready`, plan check, then approve spec and plan together |
+| `planned` | a recorded plan check counts; approve spec and plan together, then start |
+| `done`, `escalated` | unchanged |
 
 ## Checks with fresh context
 
@@ -55,26 +135,24 @@ fresh_check() {
     --strict-mcp-config --no-session-persistence "$@"
 }
 
-# Spec check: before presenting the spec. No tools, it sees only spec.md.
+# Spec check: before plan-ready. No tools, it sees only spec.md.
 fresh_check --tools "" --system-prompt-file <skill>/references/check-spec.md < specs/001-slug/spec.md
 
-# Plan check: after plan-ready, before start-implement. Can only read, only in the project.
+# Plan check: after plan-ready, before the approval. Can only read, only in the project.
 fresh_check --tools "Read,Grep,Glob" --system-prompt-file <skill>/references/check-plan.md \
   "Feature: specs/001-slug. Implementer: <model>, input limit <n> tokens."
 ```
 
 - **Spec check:** only for large or risky specs (criteria in `SKILL.md`). Show
-  the user its summary of what gets built with the spec, or say why the check
-  was not needed.
-- **Plan check:** always. `start-implement` fails with `check_required` until it
-  is recorded. Take the implementer from `route --role implementer` and the
+  the user its result in the approval request, or say why the check was not
+  needed.
+- **Plan check:** always. `approve` fails with `check_required` until it is
+  recorded, and again if a file changed after it. Take the implementer from `route --role implementer` and the
   limit from its provider, for a local model `limit.input` in the OpenCode
   config.
 - Verify findings against the files. Fix clear ones; turn each `question` into
   `state block --kind product`. The checker does not know earlier decisions; if
-  it asks about one, write that decision into the file. After approval, change
-  only `plan.md` and `tasks.md` on your own; a change to `spec.md` needs the
-  user's decision through a product blocker.
+  it asks about one, write that decision into the file.
 - Then record one entry; the summary names the findings and what was done:
 
 ```sh
@@ -88,8 +166,10 @@ node scripts/relay.mjs state evidence specs/001-slug --kind review --check plan 
 | `deviation` | small findings fixed, questions decided by the user | continue |
 | `fail` | large changes needed | change the files, repeat the check once |
 
-A second `fail` opens a product blocker: the user decides. Carry the decision
-out before you continue; a third run is refused with `check_limit`.
+If a check fails twice, a product blocker opens: the user decides. Carry the
+decision out, then ask for the approval; another run is refused with
+`check_limit`. After `state request-changes` the count starts again; use it only for a change the user
+wants, not to get another run.
 
 On a Codex or OpenCode host outside Orca, or if `claude` does not work, use a
 fresh read-only subagent of the current host with the same prompt file and name
@@ -110,7 +190,8 @@ node scripts/relay.mjs state evidence specs/001-slug --kind report --summary "Fi
 - `file`/`diff` require a non-empty `--files` list.
 - `submit-review` requires at least one test/command/file/diff entry; a `pass`
   review requires test/command evidence with status `pass` or `deviation`.
-- `state finish` and `state dod` require report evidence (kind `report`).
+- `state finish` and `state dod` require report evidence (kind `report`) and the
+  pull request (kind `pull-request`).
 
 Anti-hallucination rules for every role:
 
@@ -141,12 +222,44 @@ file-related findings. The implementer fixes, records new evidence, and calls
 `limits.maxReviewRounds`); the second needs-fix sets phase `escalated` and is
 reported to the user with the findings.
 
+## Pull request
+
+The last step before `finish`, only possible once the review passed:
+
+1. Commit exactly the reviewed state on the feature branch.
+2. Check what leaves the machine: no secrets, no private data, no unrelated files.
+3. Push the branch and open the pull request, for example with `gh pr create`.
+   Description: goal, what changed, test evidence, review verdict, assumptions.
+4. Record the link. Merge requests on other hosts count too.
+5. If a push hook or a check of the pull request fails and the code has to change:
+   `state start-implement` again, fix, record evidence, new review. The approval
+   stays valid, the recorded link too. Do this before `finish`; if checks are still
+   running then, say so in the final report.
+
+```sh
+node scripts/relay.mjs state evidence specs/001-slug --kind pull-request \
+  --summary "CSV export" --url https://github.com/acme/shop/pull/7
+```
+
+If a pull request is impossible, because the project has no remote or its host has
+none, record a deviation. The summary is the reason, and the final report names it:
+
+```sh
+node scripts/relay.mjs state evidence specs/001-slug --kind pull-request \
+  --status deviation --summary "The project has no remote; the work is on branch 001-slug"
+```
+
+Missing access or a failed push is not a deviation: record an `access` blocker.
+Never merge and never enable auto-merge, whatever the state of the checks. After
+`finish`, commit and push `state.json` and `blockers.md` too.
+
 ## Autonomous completion and resume
 
-After approval, continue on your own until the Definition of Done is complete.
-Diagnose and fix failures; only real product/access/dependency blockers or the
-exhausted review loop go back to the user. Keep the user interruptions to
-milestone updates and real blockers.
+After approval, continue on your own until the pull request is open and the
+Definition of Done is complete. Diagnose and fix failures yourself. Interrupt the
+user only for an open product decision, missing access, an outside dependency, or
+after two failed reviews. Do not ask whether to continue and do not ask for
+confirmation of progress.
 
 Progress is persisted in `specs/<feature>/state.json` (phase, approval,
 blockers, assumptions, evidence, reviews, history) and mirrored to
@@ -162,12 +275,14 @@ drop recorded assumptions/blockers/reviews.
 
 ## Definition of Done checklist (`state dod` / `state finish`)
 
-1. `tasks_complete` — every `- [ ]`/`- [x]` checklist item in `tasks.md` is `[x]`.
-2. `verification_evidence` — at least one `test`/`command` evidence entry with
+1. `approval_current` — spec, plan and tasks are still what the user approved.
+2. `tasks_complete` — every `- [ ]`/`- [x]` checklist item in `tasks.md` is `[x]`.
+3. `verification_evidence` — at least one `test`/`command` evidence entry with
    status `pass` or `deviation` (documented deviation).
-3. `independent_review` — last review verdict is `pass`.
-4. `report_recorded` — evidence kind `report` recorded.
-5. `no_open_blockers` — zero open blockers.
+4. `independent_review` — last review verdict is `pass`.
+5. `report_recorded` — evidence kind `report` recorded.
+6. `pull_request` — link recorded, or status `deviation` with the reason.
+7. `no_open_blockers` — zero open blockers.
 
 `state finish` fails with `dod_incomplete` listing every failing check. Only a
 passing `finish` moves the workflow to `done`.
@@ -215,6 +330,7 @@ Findings (required for NEEDS_FIX): <file:line, problem, evidence>
 ```md
 ## Result
 <what was built, short>
+Pull request: <link, not merged> | <or: none, because ...>
 
 ## Evidence
 - `<test command>` → <pass/fail result> (evidence En in state.json)

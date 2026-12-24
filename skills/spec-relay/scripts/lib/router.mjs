@@ -43,7 +43,7 @@ function opencodeAgentBody(role, config) {
       : buildPresetConfig(presetForHost('opencode')).roles[role]
   const model = variantModel('opencode', effective.model, effective.reasoning)
   const descriptions = {
-    planner: 'Spec Relay planner: turns an approved spec into plan decisions and risks. Read-only; reports back to the coordinator.',
+    planner: 'Spec Relay planner: turns a spec into plan decisions and risks. Read-only; reports back to the coordinator.',
     implementer: 'Spec Relay implementer: implements numbered Spec Kit tasks, tests, fixes review findings and reports evidence. Fresh context per task.',
     reviewer: 'Spec Relay reviewer: checks the actual implementation (diff, files, tests) against the spec acceptance criteria and answers Pass or Needs Fix. Read-only.',
     coordinator: 'Spec Relay coordinator: cheap coordinating role that decomposes tasks and bundles briefs. Used when a separate coordinator context is needed.'

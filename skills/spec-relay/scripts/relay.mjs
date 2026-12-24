@@ -37,6 +37,7 @@ import {
   describeState,
   evaluateDefinitionOfDone,
   loadState,
+  readDocuments,
   saveState,
   statePath,
   stateStatus,
@@ -66,7 +67,7 @@ Commands:
   state init <feature-dir>    Create specs/<...>/state.json and blockers.md
   state show <feature-dir>    Show phase, blockers, assumptions, evidence and reviews
   state event <dir> --event <name> [--payload JSON]
-  state <spec-draft|request-changes|approve|plan-ready|start-implement|submit-review|review|
+  state <spec-draft|request-changes|plan-ready|approve|start-implement|submit-review|review|
          block|resolve-blocker|assume|evidence|dod|finish|escalate> <dir> ...
   smoke [--preset <name>]     Full mock dry run of the workflow (offline, no model calls)
   setup [--preset <name>]     Detect harness, write config (--scope global|project, --with-speckit)
@@ -421,25 +422,25 @@ const STATE_ALIASES = {
   block: { type: 'block', flags: ['kind', 'reason', 'note'] },
   'resolve-blocker': { type: 'resolve_blocker', flags: ['id', 'decision', 'rationale'] },
   assume: { type: 'add_assumption', flags: ['text', 'kind'] },
-  evidence: { type: 'add_evidence', flags: ['kind', 'check', 'summary', 'command', 'result', 'status', 'files', 'path'] },
+  evidence: { type: 'add_evidence', flags: ['kind', 'check', 'summary', 'command', 'result', 'status', 'files', 'path', 'url'] },
+  finish: { type: 'finish', flags: ['tasks'] },
   escalate: { type: 'escalate', flags: ['reason'] }
 }
 
 function runStateEvent(featureDir, eventType, payload, flags) {
   const state = loadState(featureDir)
-  const { state: next, result } = transition(state, { type: eventType, payload }, { now: new Date().toISOString() })
+  const { state: next, result } = transition(
+    state,
+    { type: eventType, payload },
+    { now: new Date().toISOString(), documents: readDocuments(featureDir, tasksPath(featureDir, flags)) }
+  )
   const file = saveState(featureDir, next)
   const payloadOut = { ok: true, result, path: file, blockersPath: blockersPath(featureDir), status: stateStatus(next) }
   emit(payloadOut, flags, `${describeState(next)}\nNext: ${result.next || ''}\nState: ${file}\nBlockers: ${blockersPath(featureDir)}`)
 }
 
-function readTasksMarkdown(featureDir, flags) {
-  const tasksFile =
-    typeof flags.tasks === 'string'
-      ? path.resolve(flags.tasks)
-      : path.join(path.resolve(featureDir), 'tasks.md')
-  if (!fs.existsSync(tasksFile)) return { tasksFile, markdown: undefined }
-  return { tasksFile, markdown: fs.readFileSync(tasksFile, 'utf8') }
+function tasksPath(featureDir, flags) {
+  return typeof flags.tasks === 'string' ? path.resolve(flags.tasks) : path.join(featureDir, 'tasks.md')
 }
 
 function cmdState(flags, positional) {
@@ -493,29 +494,21 @@ function cmdState(flags, positional) {
     if (!dir) throw new RelayError('usage', 'state dod needs a feature directory')
     const featureDir = path.resolve(dir)
     const state = loadState(featureDir)
-    const { tasksFile, markdown } = readTasksMarkdown(featureDir, flags)
-    const dod = evaluateDefinitionOfDone(state, { tasksMarkdown: markdown })
+    const tasksFile = tasksPath(featureDir, flags)
+    const documents = readDocuments(featureDir, tasksFile)
+    const dod = evaluateDefinitionOfDone(state, { documents })
     const text = [
       `Definition of Done: ${dod.ok ? 'complete' : 'incomplete'}`,
       ...dod.checks.map((check) => `  [${check.ok ? 'x' : ' '}] ${check.id}: ${check.detail}`),
-      `Tasks file: ${tasksFile}${markdown === undefined ? ' (missing)' : ''}`
+      `Tasks file: ${tasksFile}${documents['tasks.md'] === null ? ' (missing)' : ''}`
     ].join('\n')
     emit({ ok: true, dod, tasksFile }, flags, text)
-    return
-  }
-  if (sub === 'finish') {
-    allowFlags(flags, ['tasks'])
-    const dir = positional[2]
-    if (!dir) throw new RelayError('usage', 'state finish needs a feature directory')
-    const featureDir = path.resolve(dir)
-    const { markdown } = readTasksMarkdown(featureDir, flags)
-    runStateEvent(featureDir, 'finish', { tasksMarkdown: markdown }, flags)
     return
   }
   if (sub === 'event') {
     allowFlags(flags, [
       'event', 'payload', 'verdict', 'note', 'reason', 'kind', 'check', 'text', 'by',
-      'decision', 'rationale', 'id', 'command', 'result', 'status', 'summary', 'files', 'path', 'tasks'
+      'decision', 'rationale', 'id', 'command', 'result', 'status', 'summary', 'files', 'path', 'url', 'tasks'
     ])
     const dir = positional[2]
     if (!dir) throw new RelayError('usage', 'state event needs a feature directory')
@@ -528,12 +521,8 @@ function cmdState(flags, positional) {
         throw new RelayError('invalid_payload', `--payload is not valid JSON: ${err.message}`)
       }
     } else {
-      for (const key of ['verdict', 'note', 'reason', 'kind', 'check', 'text', 'by', 'decision', 'rationale', 'id', 'command', 'result', 'status', 'summary', 'files', 'path']) {
+      for (const key of ['verdict', 'note', 'reason', 'kind', 'check', 'text', 'by', 'decision', 'rationale', 'id', 'command', 'result', 'status', 'summary', 'files', 'path', 'url']) {
         if (typeof flags[key] === 'string') payload[key] = flags[key]
-      }
-      if (eventType === 'finish') {
-        const { markdown } = readTasksMarkdown(path.resolve(dir), flags)
-        payload.tasksMarkdown = markdown
       }
     }
     if (Array.isArray(payload.files) === false && typeof payload.files === 'string') {

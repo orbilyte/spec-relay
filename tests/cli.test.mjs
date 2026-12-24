@@ -254,8 +254,12 @@ test('state CLI drives blocker gate, evidence, review and Definition-of-Done fin
     assert.match(blockers, /CSV only/)
     assert.match(blockers, /User confirmed CSV for v1/)
 
-    res = runCli(['state', 'approve', feature, '--by', 'user', '--json'], { cwd: dir })
-    assert.equal(res.status, 0, res.stderr)
+    res = runCli(['state', 'plan-ready', feature, '--json'], { cwd: dir })
+    assert.equal(res.json.error.code, 'files_missing')
+    const tasksFile = path.join(feature, 'tasks.md')
+    fs.writeFileSync(path.join(feature, 'spec.md'), '# Spec\n')
+    fs.writeFileSync(path.join(feature, 'plan.md'), '# Plan\n')
+    fs.writeFileSync(tasksFile, '- [ ] T001 Build\n- [ ] T002 Test\n')
     res = runCli(['state', 'plan-ready', feature, '--json'], { cwd: dir })
     assert.equal(res.json.status.phase, 'planned')
 
@@ -265,7 +269,7 @@ test('state CLI drives blocker gate, evidence, review and Definition-of-Done fin
     assert.equal(res.json.status.phase, 'planned')
     assert.equal(res.json.status.assumptions, 1)
 
-    res = runCli(['state', 'start-implement', feature, '--json'], { cwd: dir })
+    res = runCli(['state', 'approve', feature, '--by', 'user', '--json'], { cwd: dir })
     assert.equal(res.status, 1)
     assert.equal(res.json.error.code, 'check_required')
     res = runCli(
@@ -274,6 +278,14 @@ test('state CLI drives blocker gate, evidence, review and Definition-of-Done fin
     )
     assert.equal(res.status, 0, res.stderr)
     assert.equal(res.json.result.evidence.check, 'plan')
+    res = runCli(['state', 'approve', feature, '--by', 'user', '--json'], { cwd: dir })
+    assert.equal(res.status, 0, res.stderr)
+    // The approval holds for the files on disk.
+    fs.writeFileSync(path.join(feature, 'plan.md'), '# Other plan\n')
+    res = runCli(['state', 'start-implement', feature, '--json'], { cwd: dir })
+    assert.equal(res.json.error.code, 'approval_required')
+    assert.deepEqual(res.json.error.details.changed, ['plan.md'])
+    fs.writeFileSync(path.join(feature, 'plan.md'), '# Plan\n')
     res = runCli(['state', 'start-implement', feature, '--json'], { cwd: dir })
     assert.equal(res.status, 0, res.stderr)
     res = runCli(['state', 'submit-review', feature, '--json'], { cwd: dir })
@@ -315,7 +327,6 @@ test('state CLI drives blocker gate, evidence, review and Definition-of-Done fin
     assert.equal(res.json.result.action, 'validated')
     assert.equal(res.json.status.phase, 'validated')
 
-    const tasksFile = path.join(feature, 'tasks.md')
     fs.writeFileSync(tasksFile, '- [x] T001 Build\n- [ ] T002 Test\n')
     res = runCli(['state', 'dod', feature, '--json'], { cwd: dir })
     assert.equal(res.status, 0, res.stderr)
@@ -330,6 +341,20 @@ test('state CLI drives blocker gate, evidence, review and Definition-of-Done fin
     assert.equal(res.status, 0, res.stderr)
     assert.equal(res.json.status.hasReportEvidence, true)
 
+    // Another task list cannot stand in for the approved one.
+    const otherTasks = path.join(dir, 'other-tasks.md')
+    fs.writeFileSync(otherTasks, '- [x] T001 Easy\n')
+    res = runCli(['state', 'finish', feature, '--tasks', otherTasks, '--json'], { cwd: dir })
+    assert.equal(res.json.error.code, 'approval_required')
+    res = runCli(['state', 'finish', feature, '--json'], { cwd: dir })
+    assert.equal(res.json.error.code, 'dod_incomplete')
+    assert.match(res.json.error.message, /pull_request/)
+    res = runCli(
+      ['state', 'evidence', feature, '--kind', 'pull-request', '--summary', 'opened', '--url', 'https://github.com/acme/shop/pull/7', '--json'],
+      { cwd: dir }
+    )
+    assert.equal(res.status, 0, res.stderr)
+
     res = runCli(['state', 'dod', feature, '--json'], { cwd: dir })
     assert.equal(res.json.dod.ok, true)
     res = runCli(['state', 'finish', feature, '--json'], { cwd: dir })
@@ -340,7 +365,7 @@ test('state CLI drives blocker gate, evidence, review and Definition-of-Done fin
     res = runCli(['state', 'show', feature, '--json'], { cwd: dir })
     assert.equal(res.json.status.phase, 'done')
     assert.equal(res.json.status.reviews.length, 2)
-    assert.equal(res.json.status.evidenceCount, 4)
+    assert.equal(res.json.status.evidenceCount, 5)
     assert.ok(fs.existsSync(res.json.paths.blockers))
 
     res = runCli(['state', 'submit-review', feature, '--json'], { cwd: dir })

@@ -58,15 +58,17 @@ Output of `routeRole`/`route --role`:
 |---|---|---|
 | `version` | `1` | State schema version |
 | `feature` | string | Feature name |
-| `phase` | enum | `intake`, `spec_draft`, `spec_approved`, `planned`, `implementing`, `reviewing`, `validated`, `blocked`, `escalated`, `done` |
+| `phase` | enum | `intake`, `spec_draft`, `planned`, `implementing`, `reviewing`, `validated`, `blocked`, `escalated`, `done`; `spec_approved` only in state files of older versions |
 | `previousPhase` | string \| null | Phase to resume to after blockers are resolved |
 | `specRevisions` | number | Count of `request_changes` events |
 | `reviewRounds` | number | Review verdicts recorded |
 | `maxReviewRounds` | number | Default 2, configurable 1–10 |
-| `approvedAt`, `approvedBy` | string \| null | Explicit spec approval record |
+| `approvedAt`, `approvedBy` | string \| null | Explicit approval of spec and plan |
+| `approvedFiles` | `{ file: sha256 }` \| null | Approved content of `spec.md`, `plan.md` and `tasks.md` (task checkboxes ignored); missing in state files of older versions |
+| `evidenceFrom` | number | Index of the first evidence entry since the last requested change; earlier entries stay in the log but no longer count |
 | `assumptions[]` | `{ text, kind, at }` | Technical defaults (`technical-default` for technical blocks) |
 | `blockers[]` | `{ id, kind, reason, status: open\|resolved, decision, rationale, at, resolvedAt? }` | Product/access/dependency blockers; resolved entries carry decision + rationale |
-| `evidence[]` | `{ id, kind, summary, command?, result?, status?, check?, files?, path?, at }` | Kinds: `test`, `command`, `file`, `diff`, `review`, `report`; test/command require command+result+status; file/diff require files; review with `check` (`spec` or `plan`) requires status |
+| `evidence[]` | `{ id, kind, summary, command?, result?, status?, check?, content?, files?, path?, url?, at }` | Kinds: `test`, `command`, `file`, `diff`, `review`, `report`, `pull-request`; test/command require command+result+status; file/diff require files; review with `check` (`spec` or `plan`) requires status and stores the checked `content` as hashes; pull-request requires `url`, or status `deviation` with the reason as summary |
 | `reviews[]` | `{ round, verdict: pass\|needs_fix, note, at }` | Review history (`note` required for needs_fix) |
 | `history[]` | `{ at, event, phase, note? }` | Audit trail |
 
@@ -75,30 +77,33 @@ Output of `routeRole`/`route --role`:
 | Event | From | To | Notes |
 |---|---|---|---|
 | `spec_draft` | intake | spec_draft | after intake questions |
-| `request_changes` | spec_draft | spec_draft | increments `specRevisions` |
+| `request_changes` | spec_draft, planned, implementing, reviewing, validated | spec_draft | increments `specRevisions`; clears the approval, resets `reviewRounds` and sets `evidenceFrom` |
 | `block` technical | any active | unchanged | records an assumption |
 | `block` product/access/dependency | any active | blocked | stores `previousPhase`; creates blocker `Bn` |
 | `resolve_blocker` | blocked | blocked or previousPhase | requires decision + rationale; `id` needed if several open; resumes when last resolved |
-| `approve_spec` | spec_draft | spec_approved | fails `blocked` with open blockers, `check_required` after a failed spec check; records approval |
-| `plan_ready` | spec_approved | planned | fails `blocked` with open blockers |
-| `start_implementation` | planned | implementing | fails `approval_required` without approval, `blocked` with open blockers, `check_required` without a plan check or after a failed one |
+| `plan_ready` | spec_draft | planned | fails `blocked` with open blockers, `files_missing` without spec, plan or tasks, `check_required` after a failed or outdated spec check |
+| `approve_spec` | planned | planned | fails `blocked` with open blockers, `check_required` without a plan check of the current files or with an outdated spec check; records approval and content |
+| `start_implementation` | planned, validated | implementing | from `validated` it resets `reviewRounds`, so a new review is due; fails `approval_required` without approval or if an approved file changed, `blocked` with open blockers |
 | `add_assumption` | any active | unchanged | appends assumption |
-| `add_evidence` | any active | unchanged | validates evidence kind-specific fields; a check only in `spec_draft` (`spec`) or `planned` (`plan`), also while blocked from there, at most twice (`check_limit`); a second `fail` moves to blocked |
+| `add_evidence` | any active | unchanged | validates evidence kind-specific fields; a check only in `spec_draft` (`spec`) or `planned` (`spec`, `plan`), also while blocked from there; a second `fail` since the last requested change moves to blocked, after that `check_limit`; `pull-request` only in `validated` |
 | `submit_review` | implementing | reviewing | fails `evidence_required` without test/command/file/diff evidence |
 | `review_result` pass | reviewing | validated | requires verification evidence (test/command pass or deviation) |
 | `review_result` needs_fix | reviewing | implementing (round < max) or escalated (round >= max) | requires findings note |
-| `finish` | validated | done | requires full DoD incl. `tasksMarkdown`; else `dod_incomplete` |
+| `finish` | validated | done | requires full DoD; else `dod_incomplete` |
 | `escalate` | any active | escalated | user decision needed |
+
+From `implementing` on, `add_evidence`, `submit_review`, `review_result` and
+`finish` fail with `approval_required` if an approved file changed.
 
 Terminal phases (`done`, `escalated`) reject further transitions with
 `invalid_transition`. Unknown events fail with `invalid_event`.
 
 ## Definition of Done (`evaluateDefinitionOfDone`)
 
-Checks: `tasks_complete` (checklist in `tasks.md` all `[x]`, at least one task),
+Checks: `approval_current` (approved, and the files are unchanged), `tasks_complete` (checklist in `tasks.md` all `[x]`, at least one task),
 `verification_evidence` (test/command with status `pass|deviation`),
 `independent_review` (last verdict `pass`), `report_recorded` (evidence kind
-`report`), `no_open_blockers`. `{ ok, checks[], tasks }`.
+`report`), `pull_request` (link or documented deviation), `no_open_blockers`. `{ ok, checks[], tasks }`.
 
 ## blockers.md
 

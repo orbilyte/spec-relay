@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 600" role="img" aria-labelledby="t d" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
   <title id="t">Spec Relay</title>
-  <desc id="d">A relay race in three lanes. A strong model plans, you approve the spec, a fresh session checks the plan, a fast model builds, tests and diff are handed over, a strong model reviews. Findings go back to the build, with at most two reviews. Then the feature crosses the finish line.</desc>
+  <desc id="d">A relay race in three lanes. A strong model plans, a fresh session checks the plan, you approve once, a fast model builds, tests and diff are handed over, a strong model reviews. Findings go back to the build, with at most two reviews. Then a pull request crosses the finish line, and you merge it.</desc>
   <defs>
     <linearGradient id="strong" x1="0" x2="1"><stop offset="0" stop-color="#1d4fb8"/><stop offset="1" stop-color="#3c83f6"/></linearGradient>
     <linearGradient id="fast" x1="0" x2="1"><stop offset="0" stop-color="#115e59"/><stop offset="1" stop-color="#0d9488"/></linearGradient>
@@ -19,8 +19,9 @@
     <rect x="744" y="456" width="376" height="72" rx="36" fill="url(#strong)"/><text x="780" y="505">Review<tspan dx="14" font-weight="400" font-size="28">strong model</tspan></text>
   </g>
   <g stroke="#fbbf24" stroke-width="14" stroke-linecap="round"><path d="M406 316L426 356M746 420L766 460"/></g>
-  <g font-size="29" fill="#fcd34d"><text x="452" y="294">you approve, a fresh session checks</text><text x="792" y="398">tests and diff</text></g>
+  <g font-size="29" fill="#fcd34d"><text x="452" y="294">a fresh session checks, you approve once</text><text x="792" y="398">tests and diff</text></g>
   <path d="M724 492H604Q584 492 584 472V436" fill="none" stroke="#fbbf24" stroke-width="4" stroke-dasharray="10 8" marker-end="url(#tip)"/>
   <text x="566" y="503" font-size="29" fill="#fcd34d" text-anchor="end">findings go back, max. 2 reviews</text>
+  <text x="1136" y="580" font-size="29" fill="#fcd34d" text-anchor="end">pull request, you merge</text>
   <rect x="1100" y="232" width="36" height="312" fill="#141d30"/><rect x="1100" y="232" width="36" height="312" fill="url(#flag)"/>
 </svg>

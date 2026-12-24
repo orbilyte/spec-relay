@@ -9,8 +9,11 @@ const NOW = '2026-12-16T00:00:00.000Z'
 const TASKS_DONE = '- [x] T001 Build the thing\n- [x] T002 Test the thing\n'
 const TASKS_OPEN = '- [x] T001 Build the thing\n- [ ] T002 Test the thing\n'
 
-function apply(state, event, payload) {
-  return transition(state, { type: event, ...(payload ? { payload } : {}) }, { now: NOW })
+const DOCS = { 'spec.md': '# Spec\n', 'plan.md': '# Plan\n', 'tasks.md': TASKS_DONE }
+const DOCS_OPEN = { ...DOCS, 'tasks.md': TASKS_OPEN }
+
+function apply(state, event, payload, documents = DOCS) {
+  return transition(state, { type: event, ...(payload ? { payload } : {}) }, { now: NOW, documents })
 }
 
 function expectError(fn, code) {
@@ -45,12 +48,16 @@ function addReport(state) {
   }).state
 }
 
+function addPullRequest(state) {
+  return apply(state, 'add_evidence', { kind: 'pull-request', summary: 'opened', url: 'https://github.com/acme/shop/pull/7' }).state
+}
+
 function readyToImplement(feature) {
   let state = createState(feature, { now: NOW })
   state = apply(state, 'spec_draft').state
-  state = apply(state, 'approve_spec', { by: 'mock-user' }).state
   state = apply(state, 'plan_ready').state
   state = addPlanCheck(state)
+  state = apply(state, 'approve_spec', { by: 'mock-user' }).state
   state = apply(state, 'start_implementation').state
   return state
 }
@@ -104,11 +111,12 @@ export async function runSmoke({ preset = 'opencode-orca' } = {}) {
     assert.equal(resolved.state.phase, 'spec_draft')
     assert.equal(openBlockerCount(resolved.state), 0)
     assert.match(renderBlockersMarkdown(resolved.state), /CSV only/)
-    state = apply(resolved.state, 'approve_spec', { by: 'mock-user' }).state
-    state = apply(state, 'plan_ready').state
+    state = apply(resolved.state, 'plan_ready').state
     expectError(() => apply(state, 'submit_review'), 'invalid_transition')
-    expectError(() => apply(state, 'start_implementation'), 'check_required')
+    expectError(() => apply(state, 'approve_spec'), 'check_required')
     state = addPlanCheck(state)
+    expectError(() => apply(state, 'start_implementation'), 'approval_required')
+    state = apply(state, 'approve_spec', { by: 'mock-user' }).state
     state = apply(state, 'start_implementation').state
     expectError(() => apply(state, 'submit_review'), 'evidence_required')
     state = addPassingTest(state, 'happy path tests')
@@ -118,7 +126,9 @@ export async function runSmoke({ preset = 'opencode-orca' } = {}) {
     assert.equal(state.phase, 'validated')
     assert.equal(reviewed.result.action, 'validated')
     state = addReport(state)
-    const finished = apply(state, 'finish', { tasksMarkdown: TASKS_DONE })
+    expectError(() => apply(state, 'finish'), 'dod_incomplete')
+    state = addPullRequest(state)
+    const finished = apply(state, 'finish')
     state = finished.state
     assert.equal(state.phase, 'done')
     assert.equal(finished.result.action, 'done')
@@ -131,7 +141,7 @@ export async function runSmoke({ preset = 'opencode-orca' } = {}) {
     scenarios.push({
       name: 'happy_path',
       ok: true,
-      summary: 'questions -> technical assumption -> blocker with decision -> approval -> plan check -> evidence -> review pass -> DoD finish'
+      summary: 'questions -> technical assumption -> blocker with decision -> plan check -> one approval -> evidence -> review pass -> pull request -> DoD finish'
     })
   }
 
@@ -147,8 +157,8 @@ export async function runSmoke({ preset = 'opencode-orca' } = {}) {
     state = apply(state, 'submit_review').state
     step = apply(state, 'review_result', { verdict: 'pass' })
     assert.equal(step.state.phase, 'validated')
-    state = addReport(step.state)
-    step = apply(state, 'finish', { tasksMarkdown: TASKS_DONE })
+    state = addPullRequest(addReport(step.state))
+    step = apply(state, 'finish')
     assert.equal(step.state.phase, 'done')
     assert.equal(step.state.reviewRounds, 2)
     scenarios.push({ name: 'needs_fix_then_pass', ok: true, summary: 'one fix round with evidence, second review passes, DoD finish' })
@@ -175,8 +185,8 @@ export async function runSmoke({ preset = 'opencode-orca' } = {}) {
     expectError(() => apply(state, 'start_implementation'), 'approval_required')
     state = apply(state, 'spec_draft').state
     expectError(() => apply(state, 'start_implementation'), 'approval_required')
-    state = apply(state, 'approve_spec').state
     state = apply(state, 'plan_ready').state
+    state = apply(addPlanCheck(state), 'approve_spec').state
     state = apply(state, 'block', { kind: 'access', reason: 'API key for staging missing' }).state
     assert.equal(state.phase, 'blocked')
     assert.equal(openBlockerCount(state), 1)
@@ -188,12 +198,22 @@ export async function runSmoke({ preset = 'opencode-orca' } = {}) {
     })
     assert.equal(resolved.state.phase, 'planned')
     assert.equal(resolved.result.resumed, true)
-    state = apply(addPlanCheck(resolved.state), 'start_implementation').state
+    state = resolved.state
+    const changed = { ...DOCS, 'plan.md': '# Other plan\n' }
+    expectError(() => apply(state, 'start_implementation', {}, changed), 'approval_required')
+    state = apply(state, 'start_implementation').state
     assert.equal(state.phase, 'implementing')
+    expectError(() => apply(addPassingTest(state), 'submit_review', {}, changed), 'approval_required')
+    // Ticked tasks are progress, so both task lists match the same approval.
+    apply(addPassingTest(state), 'submit_review', {}, DOCS_OPEN)
+    state = apply(state, 'request_changes', { note: 'other plan' }, changed).state
+    state = apply(state, 'plan_ready', {}, changed).state
+    expectError(() => apply(state, 'approve_spec', {}, changed), 'check_required')
+    expectError(() => apply(state, 'start_implementation', {}, changed), 'approval_required')
     scenarios.push({
       name: 'approval_and_blocker_gates',
       ok: true,
-      summary: 'approval required before implementation; blocker needs decision and rationale before resume'
+      summary: 'approval holds for the approved files only, a change needs check and approval again; blocker needs decision and rationale before resume'
     })
   }
 
@@ -209,18 +229,18 @@ export async function runSmoke({ preset = 'opencode-orca' } = {}) {
     state = addPassingTest(state)
     state = apply(state, 'review_result', { verdict: 'pass' }).state
     assert.equal(state.phase, 'validated')
-    expectError(() => apply(state, 'finish', { tasksMarkdown: TASKS_DONE }), 'dod_incomplete')
-    state = addReport(state)
-    expectError(() => apply(state, 'finish', { tasksMarkdown: TASKS_OPEN }), 'dod_incomplete')
-    const dodBefore = evaluateDefinitionOfDone(state, { tasksMarkdown: TASKS_OPEN })
+    expectError(() => apply(state, 'finish'), 'dod_incomplete')
+    state = addPullRequest(addReport(state))
+    expectError(() => apply(state, 'finish', {}, DOCS_OPEN), 'dod_incomplete')
+    const dodBefore = evaluateDefinitionOfDone(state, { documents: DOCS_OPEN })
     assert.equal(dodBefore.ok, false)
     assert.equal(dodBefore.checks.find((check) => check.id === 'tasks_complete').ok, false)
-    const finished = apply(state, 'finish', { tasksMarkdown: TASKS_DONE })
+    const finished = apply(state, 'finish')
     assert.equal(finished.state.phase, 'done')
     scenarios.push({
       name: 'evidence_and_dod_gates',
       ok: true,
-      summary: 'evidence required for review, pass needs verification evidence, finish requires full DoD'
+      summary: 'evidence required for review, pass needs verification evidence, finish requires full DoD incl. pull request'
     })
   }
 
@@ -234,8 +254,8 @@ export async function runSmoke({ preset = 'opencode-orca' } = {}) {
     assert.equal(state.evidence.length, 2)
     state = apply(state, 'submit_review').state
     state = apply(state, 'review_result', { verdict: 'pass' }).state
-    state = addReport(state)
-    state = apply(state, 'finish', { tasksMarkdown: TASKS_DONE }).state
+    state = addPullRequest(addReport(state))
+    state = apply(state, 'finish').state
     assert.equal(state.phase, 'done')
     scenarios.push({ name: 'resume_after_restart', ok: true, summary: 'state.json round-trip keeps phase, evidence and progress across a restart' })
   }
