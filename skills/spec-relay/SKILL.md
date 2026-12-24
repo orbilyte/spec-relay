@@ -1,0 +1,171 @@
+---
+name: spec-relay
+description: >-
+  Run feature work in relay mode with Spec Kit as the default spec engine:
+  inspect context briefly, ask clarifying questions, write a short testable
+  spec, pass a blocker gate for explicit approval, implement autonomously with
+  a cheap model, verify with evidence and an independent strong-model review,
+  and finish only when the Definition of Done is complete. Works as a generic
+  agent skill in Claude, Codex, OpenCode and Orca.
+license: MIT
+metadata:
+  version: "0.2.0"
+---
+
+# Spec Relay
+
+Spec Relay splits feature work across model roles while always finishing with a
+verified result. Spec Kit is the concrete default engine for spec/plan/tasks;
+the workflow itself is harness-neutral and uses only the capabilities the
+current host actually has.
+
+- **Coordinator / implementer (cheap, fast):** asks informed questions, writes
+  briefs, implements tasks, runs tests/checks, records evidence, fixes findings.
+- **Planner (strong):** hard design, spec and risk decisions.
+- **Reviewer (strong):** independently checks the actual implementation and
+  evidence against the acceptance criteria: **PASS** or **NEEDS_FIX**.
+
+All roles and the execution harness come from one config
+(`~/.config/spec-relay/config.json`, overridden by `.spec-relay.json`). Scripts
+live beside this file in `scripts/`; run them with `node scripts/relay.mjs ...`
+(no dependencies, no paid calls). Details: `references/`.
+
+## Start: resolve host, config and engine
+
+1. `node scripts/relay.mjs detect --json` and `route --role planner --json`.
+   - `harness` in config is `auto` (detect running host, then installed CLIs,
+     then safe unknown fallback) or an explicit `claude | codex | opencode | orca`.
+   - Each role also has its own `harness`, `model` and `reasoning`.
+   - Never claim capabilities the host lacks: outside Orca only the running
+     harness can be used; roles configured for another harness fall back to the
+     host preset model (`execution.mode: host-fallback`). Orca may launch
+     Claude, Codex or OpenCode workers via `orca orchestration worker-start`.
+   - No subagents/question tool available: continue in the current session with
+     numbered options; do not pretend a worker was started.
+2. If no config exists or the user wants other models, follow the setup flow
+   in `references/config-and-presets.md`: propose the detected preset, ask with
+   the host question adapter, then `setup --preset
+   <claude|opencode-orca|codex|qwen4-local>
+   [--harness ...]` or `config set ...`. Orca users can use the Spec Relay
+   plugin panel (`references/orca-plugin.md`).
+3. Ensure Spec Kit is initialized: `node scripts/relay.mjs speckit-init`.
+4. Install this skill/agents if needed: `node scripts/relay.mjs install --harness all --scope project`.
+5. **Resume after restart/compaction:** find the feature and run
+   `node scripts/relay.mjs state show specs/<nnn>-<slug>`. Continue from the
+   recorded phase; never restart from scratch or forget recorded evidence.
+
+## Workflow (binding gates)
+
+State is durable and machine-readable in `specs/<nnn>-<slug>/state.json`;
+blockers and assumptions are mirrored in `specs/<nnn>-<slug>/blockers.md`.
+Drive it with `state ...`: `init`, `spec-draft`, `request-changes`, `block`,
+`resolve-blocker`, `approve`, `plan-ready`, `start-implement`, `evidence`,
+`submit-review`, `review`, `dod`, `finish`, `escalate`.
+
+### 1. Feature intake with clickable questions
+
+- Read only the minimal relevant context first so questions are informed.
+- Ask **clickable questions** via the host adapter (`references/harness-adapters.md`):
+  Claude `AskUserQuestion`, OpenCode `question`, Orca `orca orchestration ask
+  --options` or item questions (`--ask/--option`) when available; Codex/unknown
+  uses numbered options in text. If a tool is disabled, use the numbered fallback.
+- Clarify scope, behavior, exceptions, acceptance criteria and open product
+  decisions. Never silently assume a product decision.
+
+### 2. Spec, blocker gate and explicit approval
+
+- Create the feature with Spec Kit (`.specify/scripts/bash/create-new-feature.sh`
+  and `spec-template.md`, or the installed Spec Kit command):
+  `specs/<nnn>-<slug>/spec.md`, short, checkable, testable (Given/When/Then).
+- `state init specs/<nnn>-<slug>`, then `state spec-draft`. Record technical,
+  reversible defaults as assumptions:
+  `state block --kind technical --reason "..."`.
+- **Blocker gate:** collect real blockers before implementation — missing
+  access/credentials, unclear product decisions, dependencies, contradictory
+  requirements. Record each with `state block --kind product|access|dependency
+  --reason "..."` and clarify them with the user. Resolve with a decision and
+  rationale: `state resolve-blocker --decision "..." --rationale "..."`.
+  `state.json` and `blockers.md` keep open/resolved status, decision and
+  rationale. **No implementation starts while any blocker is open**; only
+  technical reversible defaults may continue as documented assumptions.
+- Use the strong planner for hard decisions; pass only spec excerpts/context.
+- **Spec check** for large or risky specs only (new data model, permissions,
+  stopping processes, deleting files): a fresh Sonnet 5.6 context reads just
+  `spec.md`. Commands and rules: `references/workflow.md`, "Checks with fresh context".
+- **Present the spec and wait for explicit approval.** Do not write code yet.
+  Changes: `state request-changes --note "..."`, revise, present again.
+  Approval: `state approve --by <user>`.
+
+### 3. Autonomous implementation with evidence
+
+- Generate `plan.md` and `tasks.md` with Spec Kit, then `state plan-ready`.
+- **Plan check, always:** a fresh read-only Sonnet 5.6 context judges whether the
+  implementer model can do every task as written and within its context. Record
+  it as described there, then `state start-implement` (refused without approval
+  or this check, or with open blockers).
+- After approval, work autonomously until the Definition of Done is verified.
+  Diagnose and fix failures yourself; do not ask the user for routine decisions
+  or progress confirmations. Only real product/access/dependency blockers are
+  escalated. Keep milestone updates short.
+- Decompose into tasks/small bundles. Use fresh subagent/worker contexts where
+  the host supports it (see `references/harness-adapters.md`), passing only the
+  spec excerpt, task brief, relevant files and relevant test results. No giant
+  logs. Strong models only for planning, real blocker decisions and review.
+- **Evidence, not claims:** read the actual code before editing. Never invent
+  files, APIs, commands or test results. Every claim in a plan, task report or
+  final report needs evidence: file/line, executed command, test result or diff.
+  Run tests/checks for real and report failures too; never say "should work".
+  If unsure: read, run, or mark a blocker — do not guess.
+- Record evidence as you go:
+  `state evidence --kind test --summary "..." --command "..." --result "..." --status pass|fail|deviation`
+  (also `command`, `file` with `--files`, `diff`, `review`, `report`).
+
+### 4. Independent validation and bounded review loop
+
+- `state submit-review` requires recorded test/command/file/diff evidence.
+- The strong reviewer checks the **actual implementation**, not just the
+  implementer's summary: inspect the diff and relevant files, compare against
+  the spec acceptance criteria and evidence, and re-run relevant checks itself
+  (or sample them) where possible.
+- Verdict format: `Verdict: PASS` or `Verdict: NEEDS_FIX` plus concrete,
+  file-referenced findings with evidence. `NEEDS_FIX` requires findings; the
+  implementer fixes, records new evidence and resubmits. Maximum **2 review
+  rounds** (`limits.maxReviewRounds`); a second needs-fix escalates to the user
+  with concrete points. No endless loops.
+- `state review --verdict pass|needs_fix [--note "..."]`; a pass moves to
+  `validated` and requires test/command evidence with status pass or deviation.
+
+### 5. Definition of Done and final report
+
+- Write the final report and record it:
+  `state evidence --kind report --summary "..."`.
+- Verify DoD with `state dod specs/<nnn>-<slug>`; finish only when complete:
+  `state finish specs/<nnn>-<slug>` (reads `tasks.md`). DoD checks:
+  1. all Spec Kit tasks in `tasks.md` are checked `[x]`,
+  2. verification evidence exists (test/command status `pass` or documented `deviation`),
+  3. independent review verdict is `PASS` (or verified deviation),
+  4. report evidence is recorded,
+  5. no open blockers.
+- Only `finish` moves to `done`. Then send one short final report: result,
+  evidence (test command/result, spec/tasks files), assumptions, open points and
+  the reviewer verdict (template in `references/workflow.md`).
+
+## Hard rules
+
+- No spec approval, no code; no open blocker, no implementation start.
+- Never hide a product decision; record technical defaults as assumptions.
+- No claim without evidence; run checks for real; do not trust the implementer's
+  summary during review.
+- Strong model only for planning, real blocker decisions and review.
+- Max 2 review rounds, then escalate. Autonomous until DoD verified.
+- Progress lives in `state.json`/`blockers.md`; resume from them after a restart.
+- Never put secrets/API keys in config files, prompts, logs or commits.
+- Tests/CI must not require paid LLM calls (`relay smoke` is the offline dry run).
+
+## References
+
+- `references/workflow.md` — phases, blocker/evidence commands, briefs, DoD, report.
+- `references/config-and-presets.md` — schema (`harness`, roles), presets, OpenRouter, CLI.
+- `references/harness-adapters.md` — host resolution, adapters, execution modes, limits.
+- `references/spec-kit.md` — Spec Kit engine installation and multi-harness setup.
+- `references/orca-plugin.md` — Orca panel, install/approve, fallback export.

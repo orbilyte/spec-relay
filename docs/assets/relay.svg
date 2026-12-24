@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 600" role="img" aria-labelledby="t d" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+  <title id="t">Spec Relay</title>
+  <desc id="d">A relay race in three lanes. A strong model plans, you approve the spec, a fresh session checks the plan, a fast model builds, tests and diff are handed over, a strong model reviews. Findings go back to the build, with at most two reviews. Then the feature crosses the finish line.</desc>
+  <defs>
+    <linearGradient id="strong" x1="0" x2="1"><stop offset="0" stop-color="#1d4fb8"/><stop offset="1" stop-color="#3c83f6"/></linearGradient>
+    <linearGradient id="fast" x1="0" x2="1"><stop offset="0" stop-color="#115e59"/><stop offset="1" stop-color="#0d9488"/></linearGradient>
+    <pattern id="flag" width="24" height="24" patternUnits="userSpaceOnUse" x="1100" y="232"><path fill="#fff" d="M0 0h12v12H0zM12 12h12v12H12z"/></pattern>
+    <marker id="tip" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#fbbf24"/></marker>
+  </defs>
+  <rect x="1" y="1" width="1198" height="598" rx="28" fill="#0a101f" stroke="#2a3650" stroke-width="2"/>
+  <text x="64" y="118" font-size="84" font-weight="800" letter-spacing="-2" fill="#fff">Spec Relay</text>
+  <text x="66" y="174" font-size="33" fill="#b4c0d6">AI feature work that has to prove it is finished.</text>
+  <g stroke="#263248" stroke-width="2" stroke-dasharray="4 12" stroke-linecap="round">
+    <path d="M64 232H1136M64 336H1136M64 440H1136M64 544H1136"/>
+  </g>
+  <g font-size="36" font-weight="700" fill="#fff">
+    <rect x="64" y="248" width="360" height="72" rx="36" fill="url(#strong)"/><text x="100" y="297">Plan<tspan dx="14" font-weight="400" font-size="28">strong model</tspan></text>
+    <rect x="404" y="352" width="360" height="72" rx="36" fill="url(#fast)"/><text x="440" y="401">Build<tspan dx="14" font-weight="400" font-size="28">fast model</tspan></text>
+    <rect x="744" y="456" width="376" height="72" rx="36" fill="url(#strong)"/><text x="780" y="505">Review<tspan dx="14" font-weight="400" font-size="28">strong model</tspan></text>
+  </g>
+  <g stroke="#fbbf24" stroke-width="14" stroke-linecap="round"><path d="M406 316L426 356M746 420L766 460"/></g>
+  <g font-size="29" fill="#fcd34d"><text x="452" y="294">you approve, a fresh session checks</text><text x="792" y="398">tests and diff</text></g>
+  <path d="M724 492H604Q584 492 584 472V436" fill="none" stroke="#fbbf24" stroke-width="4" stroke-dasharray="10 8" marker-end="url(#tip)"/>
+  <text x="566" y="503" font-size="29" fill="#fcd34d" text-anchor="end">findings go back, max. 2 reviews</text>
+  <rect x="1100" y="232" width="36" height="312" fill="#141d30"/><rect x="1100" y="232" width="36" height="312" fill="url(#flag)"/>
+</svg>

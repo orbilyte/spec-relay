@@ -1,0 +1,34 @@
+{
+  "manifestVersion": 2,
+  "id": "spec-relay",
+  "name": "Spec Relay",
+  "version": "0.1.0",
+  "description": "Choose the planner/reviewer and implementer/coordinator models for the Spec Relay skill, including OpenRouter models through OpenCode, and write the shared config.",
+  "author": {
+    "name": "orbilyte"
+  },
+  "repository": "https://github.com/orbilyte/spec-relay",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.246"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "config",
+        "title": "Spec Relay",
+        "icon": "zap",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    }
+  ]
+}

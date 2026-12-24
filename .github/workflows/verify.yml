@@ -1,0 +1,27 @@
+name: verify
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['20.6.0', '24'] # oldest supported and current
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+      # Offline, no model calls. Orca is not available here, so verify.sh skips the plugin checks.
+      - run: ./scripts/verify.sh
+      - run: echo "Orca plugin validate, test and check were skipped, because Orca is not installed on GitHub runners. Run scripts/verify.sh locally with Orca to cover them." >> "$GITHUB_STEP_SUMMARY"

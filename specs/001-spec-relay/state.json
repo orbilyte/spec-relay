@@ -1,0 +1,188 @@
+{
+  "version": 1,
+  "feature": "001-spec-relay",
+  "phase": "done",
+  "previousPhase": null,
+  "specRevisions": 0,
+  "reviewRounds": 1,
+  "maxReviewRounds": 2,
+  "approvedAt": "2026-12-16T21:34:52.977Z",
+  "approvedBy": "user",
+  "assumptions": [
+    {
+      "text": "The Orca plugin worker writes the shared config directly as trusted-worker Node; fallback is the files.saveAs JSON export",
+      "kind": "technical-default",
+      "at": "2026-12-16T21:34:52.790Z"
+    },
+    {
+      "text": "Outside Orca only the running host is used; roles configured for another harness fall back to the host preset",
+      "kind": "technical-default",
+      "at": "2026-12-16T21:34:52.851Z"
+    },
+    {
+      "text": "Orca worker-start does not support --effort for OpenCode; reasoning is carried as #variant in OpenCode agents",
+      "kind": "technical-default",
+      "at": "2026-12-16T21:34:52.913Z"
+    }
+  ],
+  "blockers": [
+    {
+      "id": "B1",
+      "kind": "product",
+      "reason": "Project name and scope: rename to the generic agent skill Spec Relay",
+      "status": "resolved",
+      "decision": "spec-relay as a generic agent skill with Spec Kit as the default engine",
+      "rationale": "User confirmed the name, Agent Skills compatibility and harness selection",
+      "at": "2026-12-16T21:34:52.538Z",
+      "resolvedAt": "2026-12-16T21:34:52.667Z"
+    },
+    {
+      "id": "B2",
+      "kind": "product",
+      "reason": "Blocker gate, evidence, independent review and Definition of Done as the binding product core",
+      "status": "resolved",
+      "decision": "Blocker gate, evidence, independent review, max. 2 rounds and Definition of Done are all mandatory",
+      "rationale": "User confirmed verified completion as the product core",
+      "at": "2026-12-16T21:34:52.604Z",
+      "resolvedAt": "2026-12-16T21:34:52.729Z"
+    }
+  ],
+  "evidence": [
+    {
+      "id": "E1",
+      "kind": "file",
+      "summary": "Skill, Orca plugin, Spec Kit setup, tests and docs implemented",
+      "at": "2026-12-16T21:34:53.163Z",
+      "files": [
+        "skills/spec-relay/SKILL.md",
+        "skills/spec-relay/scripts/lib/state.mjs",
+        "orca-plugin/src/panel.tsx",
+        "specs/001-spec-relay/tasks.md"
+      ]
+    },
+    {
+      "id": "E2",
+      "kind": "test",
+      "summary": "Offline verification (Node tests, smoke, Orca plugin)",
+      "at": "2026-12-16T21:34:53.223Z",
+      "command": "./scripts/verify.sh",
+      "result": "41 Node tests pass, relay smoke 7 scenarios, orca plugin validate/test/check green",
+      "status": "pass"
+    },
+    {
+      "id": "E3",
+      "kind": "report",
+      "summary": "Final report: spec-relay generic skill built; evidence ./scripts/verify.sh green; review PASS; assumptions documented in blockers.md; open point: Orca plugin approval remains manual and GitHub remote redirects to spec-relay",
+      "at": "2026-12-16T21:34:53.284Z"
+    }
+  ],
+  "reviews": [
+    {
+      "round": 1,
+      "verdict": "pass",
+      "note": "Implementation verified against spec/FR-001..FR-026; diff, tests and Orca plugin checks inspected; evidence recorded",
+      "at": "2026-12-16T21:34:53.407Z"
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-16T21:34:52.400Z",
+      "event": "init",
+      "phase": "intake"
+    },
+    {
+      "at": "2026-12-16T21:34:52.470Z",
+      "event": "spec_draft",
+      "phase": "spec_draft"
+    },
+    {
+      "at": "2026-12-16T21:34:52.538Z",
+      "event": "block",
+      "phase": "blocked",
+      "note": "Project name and scope: rename to the generic agent skill Spec Relay"
+    },
+    {
+      "at": "2026-12-16T21:34:52.604Z",
+      "event": "block",
+      "phase": "blocked",
+      "note": "Blocker gate, evidence, independent review and Definition of Done as the binding product core"
+    },
+    {
+      "at": "2026-12-16T21:34:52.667Z",
+      "event": "resolve_blocker",
+      "phase": "blocked"
+    },
+    {
+      "at": "2026-12-16T21:34:52.729Z",
+      "event": "resolve_blocker",
+      "phase": "spec_draft"
+    },
+    {
+      "at": "2026-12-16T21:34:52.790Z",
+      "event": "block",
+      "phase": "spec_draft",
+      "note": "The Orca plugin worker writes the shared config directly as trusted-worker Node; fallback is the files.saveAs JSON export"
+    },
+    {
+      "at": "2026-12-16T21:34:52.851Z",
+      "event": "block",
+      "phase": "spec_draft",
+      "note": "Outside Orca only the running host is used; roles configured for another harness fall back to the host preset"
+    },
+    {
+      "at": "2026-12-16T21:34:52.913Z",
+      "event": "block",
+      "phase": "spec_draft",
+      "note": "Orca worker-start does not support --effort for OpenCode; reasoning is carried as #variant in OpenCode agents"
+    },
+    {
+      "at": "2026-12-16T21:34:52.977Z",
+      "event": "approve_spec",
+      "phase": "spec_approved"
+    },
+    {
+      "at": "2026-12-16T21:34:53.039Z",
+      "event": "plan_ready",
+      "phase": "planned"
+    },
+    {
+      "at": "2026-12-16T21:34:53.100Z",
+      "event": "start_implementation",
+      "phase": "implementing"
+    },
+    {
+      "at": "2026-12-16T21:34:53.163Z",
+      "event": "add_evidence",
+      "phase": "implementing",
+      "note": "Skill, Orca plugin, Spec Kit setup, tests and docs implemented"
+    },
+    {
+      "at": "2026-12-16T21:34:53.223Z",
+      "event": "add_evidence",
+      "phase": "implementing",
+      "note": "Offline verification (Node tests, smoke, Orca plugin)"
+    },
+    {
+      "at": "2026-12-16T21:34:53.284Z",
+      "event": "add_evidence",
+      "phase": "implementing",
+      "note": "Final report: spec-relay generic skill built; evidence ./scripts/verify.sh green; review PASS; assumptions documented in blockers.md; open point: Orca plugin approval remains manual and GitHub remote redirects to spec-relay"
+    },
+    {
+      "at": "2026-12-16T21:34:53.346Z",
+      "event": "submit_review",
+      "phase": "reviewing"
+    },
+    {
+      "at": "2026-12-16T21:34:53.407Z",
+      "event": "review_result",
+      "phase": "validated",
+      "note": "Implementation verified against spec/FR-001..FR-026; diff, tests and Orca plugin checks inspected; evidence recorded"
+    },
+    {
+      "at": "2026-12-16T21:34:53.470Z",
+      "event": "finish",
+      "phase": "done"
+    }
+  ]
+}

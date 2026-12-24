@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "preset": "codex",
+  "harness": "auto",
+  "roles": {
+    "planner": {
+      "harness": "codex",
+      "model": "gpt-6.3-astra",
+      "reasoning": "high"
+    },
+    "reviewer": {
+      "harness": "codex",
+      "model": "gpt-6.3-astra",
+      "reasoning": "high"
+    },
+    "implementer": {
+      "harness": "codex",
+      "model": "gpt-6.2-sol",
+      "reasoning": "medium"
+    },
+    "coordinator": {
+      "harness": "codex",
+      "model": "gpt-6.2-sol",
+      "reasoning": "medium"
+    }
+  },
+  "limits": {
+    "maxReviewRounds": 2
+  }
+}

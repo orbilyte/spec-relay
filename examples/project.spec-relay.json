@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "harness": "orca",
+  "roles": {
+    "planner": {
+      "model": "openrouter/anthropic/claude-opus-5.5",
+      "reasoning": "high"
+    },
+    "reviewer": {
+      "model": "openrouter/anthropic/claude-opus-5.5",
+      "reasoning": "high"
+    }
+  }
+}

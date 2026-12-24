@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "preset": "opencode-orca",
+  "harness": "auto",
+  "roles": {
+    "planner": {
+      "harness": "opencode",
+      "model": "openrouter/moonshotai/kimi-k3.1-pro",
+      "reasoning": "high"
+    },
+    "reviewer": {
+      "harness": "opencode",
+      "model": "openrouter/moonshotai/kimi-k3.1-pro",
+      "reasoning": "high"
+    },
+    "implementer": {
+      "harness": "opencode",
+      "model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+      "reasoning": "high"
+    },
+    "coordinator": {
+      "harness": "opencode",
+      "model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+      "reasoning": "high"
+    }
+  },
+  "limits": {
+    "maxReviewRounds": 2
+  }
+}

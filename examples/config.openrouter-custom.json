@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "preset": "opencode-orca",
+  "harness": "auto",
+  "roles": {
+    "planner": {
+      "harness": "opencode",
+      "model": "openrouter/moonshotai/kimi-k3.1-pro",
+      "reasoning": "high"
+    },
+    "reviewer": {
+      "harness": "opencode",
+      "model": "openrouter/anthropic/claude-opus-5.5",
+      "reasoning": "high"
+    },
+    "implementer": {
+      "harness": "opencode",
+      "model": "openrouter/z-ai/glm-5.3",
+      "reasoning": "low"
+    },
+    "coordinator": {
+      "harness": "opencode",
+      "model": "openrouter/z-ai/glm-5.3",
+      "reasoning": "low"
+    }
+  },
+  "limits": {
+    "maxReviewRounds": 2
+  }
+}
