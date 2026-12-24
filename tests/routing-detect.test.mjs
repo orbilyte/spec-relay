@@ -207,12 +207,12 @@ test('role routing produces harness-appropriate launch hints and OpenCode agents
 
   const qwen = buildPresetConfig('qwen4-local')
   const qwenRoute = routeRole(qwen, 'implementer', { hostInfo: orcaHost })
-  assert.match(qwenRoute.execution.command, /--agent opencode --model orbilyte\/qwen4-local --effort high /)
+  assert.match(qwenRoute.execution.command, /--agent opencode --model orbilyte\/qwen4-local --effort low /)
   assert.deepEqual(qwenRoute.supportedReasoning, ['low', 'high', 'xhigh'])
-  qwen.roles.implementer.model = 'orbilyte/qwen4-local#low'
+  qwen.roles.implementer.model = 'orbilyte/qwen4-local#high'
   const variantRoute = routeRole(qwen, 'implementer', { hostInfo: orcaHost })
-  assert.match(variantRoute.execution.command, /--model orbilyte\/qwen4-local --effort low /)
-  assert.equal(variantRoute.effective.reasoning, 'low')
+  assert.match(variantRoute.execution.command, /--model orbilyte\/qwen4-local --effort high /)
+  assert.equal(variantRoute.effective.reasoning, 'high')
 
   const claude = routeRole(buildPresetConfig('claude'), 'reviewer', { hostInfo: orcaHost })
   assert.match(claude.launch.cli, /^claude --model claude-opus-5-5 --effort high -p/)

@@ -11,6 +11,7 @@
 | Plan/tasks | `state plan-ready` (after Spec Kit `plan.md`, `tasks.md`) | tasks ordered and testable; refused if a file is missing or a spec check is due |
 | Plan check, always | `state evidence --kind review --check plan ...` | recorded for the current files and not failed |
 | Approval of spec and plan | `state approve --by <user>` | explicit user approval only; no open blockers; plan check done |
+| Small correction of an approved file | `state amend`, then with `--by`, `--reason` and `--confirm` | the user approved exactly this diff; a new review covers it |
 | Changes requested, any time before `done`; resolve open blockers first | `state request-changes --note "..."` | back to the spec draft: revise, `plan-ready`, checks, approval |
 | Implementation | `state start-implement` | refused without approval, with open blockers or if an approved file changed |
 | Implementation work | `state evidence --kind test\|command\|file\|diff ...` | real files read, tests executed, evidence recorded |
@@ -98,8 +99,8 @@ answer does not say that the user decided, ask back.
 tasks off (`[ ]` to `[x]`) does not count as a change; everything else does, also
 new tasks, for example from `speckit-converge`. After a change, `start-implement`,
 `evidence`, `submit-review`, `review` and `finish` fail with `approval_required`
-and name the file. Then either restore the approved content or, if the change is
-needed:
+and name the file. Then restore the approved content, use `state amend` for a small
+correction once the build has started, or, for every other change:
 
 1. `state request-changes --note "..."`, also in the middle of the build.
 2. Revise the spec or the plan and untick every task that has to be done again,
@@ -111,6 +112,28 @@ needed:
 Tests, report, pull request and reviews from before the change stay in the log but
 no longer count, and the review rounds start at zero. If a pull request is already
 open, update it and record its link again.
+
+### Small corrections
+
+Only for a change that leaves scope, behavior and data model as they are, for
+example a wrong path or an example value. If in doubt, use `state request-changes`.
+
+1. Commit the approved files right after the approval; the diff comes from the git
+   history. Rewrite history only after the correction is confirmed.
+2. Edit the file and run `state amend specs/001-slug`. It prints the diff and a code
+   that is valid only for this diff, and records nothing.
+3. Show the user the whole diff, say why it is needed, and ask as in "Approval request".
+4. Only after their approval, record who approved it and why, without repeating a
+   private value. Never approve it yourself: the command cannot tell who decided, so
+   that would be a false entry.
+
+```sh
+node scripts/relay.mjs state amend specs/001-slug --by "<user>" --reason "Example value replaced" --confirm <code>
+```
+
+Evidence and review rounds stay; only failed reviews count towards the limit. The run
+goes back to `implementing`, because the independent review has to cover the final
+files; tell the reviewer what was amended.
 
 ### Runs from an older version
 
@@ -154,6 +177,16 @@ fresh_check --tools "Read,Grep,Glob" --system-prompt-file <skill>/references/che
 - Verify findings against the files. Fix clear ones; turn each `question` into
   `state block --kind product`. The checker does not know earlier decisions; if
   it asks about one, write that decision into the file.
+- **Repeated check:** commit the files before you change them, and give the checker
+  the diff and the earlier decisions:
+
+```sh
+changes() { echo "Changes since the last check:"; git diff <commit of that check> -- "$@"; echo "Earlier decisions:"; cat specs/001-slug/blockers.md; }
+
+# Spec check: { cat specs/001-slug/spec.md; changes specs/001-slug/spec.md; } | fresh_check ... as above
+# Plan check: append $(changes specs/001-slug/{spec,plan,tasks}.md) to the prompt above
+```
+
 - Then record one entry; the summary names the findings and what was done:
 
 ```sh
@@ -201,6 +234,28 @@ Anti-hallucination rules for every role:
 3. Every claim includes evidence: file/line, executed command, test result or diff.
 4. Run tests/checks for real and report failures; never say "should work".
 5. If uncertain: read it, run it, or record a blocker — never guess.
+
+## Accepting a task
+
+1. Go through the tests the brief requires, one by one: does the test exist, and does
+   it check the same input, the same value and as strictly as the brief says? Green
+   checks and the worker's report do not answer that.
+2. A missing or weakened check is a reason to return the task, also if the code is
+   right. Send a small brief that names only the deviating points.
+3. Run the checks yourself, then tick the task off.
+
+**Time limit:** `route --role implementer` shows `limits.maxTaskMinutes` if it is set.
+In Orca, wait in the background for the worker or the limit:
+
+```sh
+orca orchestration check --peek --wait --types worker_done,escalation --timeout-ms $((<minutes> * 60000))
+```
+
+It does not take the message out of the inbox. After every wake-up run a normal
+`check` and compare the dispatch ID, so that an earlier task does not count for this one.
+If the limit comes first, stop the worker (`orca orchestration worker-stop --dispatch
+<id>`), commit what is there as work in progress, and give the task with this state
+to a stronger model, by default the coordinator's. Name it in the final report.
 
 ## Independent review
 
@@ -317,6 +372,7 @@ Role: planner (strong model)
 Feature: specs/001-slug/spec.md (excerpt below)
 Question: <specific decision or risk>
 Constraints: <stack, compatibility, budget, deadlines>
+Tasks: at most 4 exact tests each, otherwise split. Decide known edge cases here, not in the build. Invent example values, never copy measured ones.
 Relevant context: <file paths + short excerpts; read the actual code before deciding>
 Deliver: decisions with evidence (file paths), risks, open questions (max ~15 lines). Do not guess.
 ```
@@ -324,14 +380,22 @@ Deliver: decisions with evidence (file paths), risks, open questions (max ~15 li
 ### Implementer brief
 
 ```md
-Role: implementer/coordinator (cheap model)
-Spec: specs/001-slug/spec.md (relevant section)
-Tasks: T012, T013 (from tasks.md)
-Relevant files: <paths> — read them before editing.
-Tests to run: <commands>
-Rules: do not expand scope; report files changed, commands + actual results, assumptions.
-No claim without evidence; if unsure read/run or report a blocker.
+Role: implementer (cheap model)
+Spec: <the relevant section, pasted>
+Task: T012 (from tasks.md)
+Read only: <paths>. Open no other files and do not search the web. If something is missing, stop and report it.
+Change only: <paths>
+Edge cases, already decided: <case: expected result>
+Tests: <numbered; name, input, exact expected result>. Do not weaken or leave out any. If one cannot be met, report which and why.
+Run: <commands>
+Report: files changed, commands with actual results, deviations, assumptions. No claim without evidence.
+When done, run this command in your shell. It is not a tool; ending without it counts as failure:
+orca orchestration send --from <your session ID> --type worker_done --task-id <task ID> --dispatch-id <dispatch ID> --outcome <succeeded, or failed if you could not finish> --subject '<status>' --body '<report>'
+The same command with your three IDs filled in is at the top of this chat. Copy it from there completely and adjust only outcome, subject and body.
 ```
+
+Orca assigns the IDs when the worker starts, so the brief itself cannot contain them.
+Outside Orca, leave out the last three lines.
 
 ### Reviewer brief
 

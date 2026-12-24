@@ -45,6 +45,7 @@ test('built-in presets cover Claude, OpenCode/Orca, Codex and local Qwen4 with v
     if (name !== 'qwen4-local') assert.deepEqual(config.roles.implementer, config.roles.coordinator)
     assert.notEqual(config.roles.planner.model, config.roles.implementer.model)
     assert.equal(config.limits.maxReviewRounds, 2)
+    assert.equal(config.limits.maxTaskMinutes, name === 'qwen4-local' ? 30 : undefined)
     for (const role of ROLE_NAMES) {
       const entry = config.roles[role]
       assert.equal(typeof entry.harness, 'string')
@@ -72,7 +73,7 @@ test('qwen4-local preset splits planner/reviewer, coordinator and implementer, a
     planner: opus,
     reviewer: opus,
     coordinator: { harness: 'claude', model: 'claude-sonnet-5-6', reasoning: 'high' },
-    implementer: { harness: 'opencode', model: 'orbilyte/qwen4-local', reasoning: 'high' }
+    implementer: { harness: 'opencode', model: 'orbilyte/qwen4-local', reasoning: 'low' }
   })
   for (const reasoning of ['low', 'high', 'xhigh']) {
     assert.equal(applyConfigOverride(config, { roles: { implementer: { reasoning } } }).roles.implementer.reasoning, reasoning)
@@ -180,7 +181,9 @@ test('invalid configs fail with config_invalid', () => {
       { version: 1, harness: 'gemini' },
       { version: 1, harness: 'cli' },
       { version: 2 },
-      { version: 1, limits: { maxReviewRounds: 0 } }
+      { version: 1, limits: { maxReviewRounds: 0 } },
+      { version: 1, limits: { maxTaskMinutes: 0 } },
+      { version: 1, limits: { maxTaskMinutes: 'soon' } }
     ]) {
       writeJson(bad, doc)
       assert.throws(() => loadConfig({ env: {}, home, projectDir }), (err) => err instanceof RelayError && err.code === 'config_invalid')

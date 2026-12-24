@@ -60,8 +60,8 @@ live beside this file in `scripts/`; run them with `node scripts/relay.mjs ...`
 State is durable and machine-readable in `specs/<nnn>-<slug>/state.json`;
 blockers and assumptions are mirrored in `specs/<nnn>-<slug>/blockers.md`.
 Drive it with `state ...`: `init`, `spec-draft`, `block`, `resolve-blocker`,
-`plan-ready`, `approve`, `request-changes`, `start-implement`, `evidence`,
-`submit-review`, `review`, `dod`, `finish`, `escalate`.
+`plan-ready`, `approve`, `amend`, `request-changes`, `start-implement`,
+`evidence`, `submit-review`, `review`, `dod`, `finish`, `escalate`.
 
 The user is asked twice at most in a normal run: the questions at the start and
 one approval of spec and plan. Everything after that runs without them.
@@ -97,7 +97,7 @@ one approval of spec and plan. Everything after that runs without them.
   stopping processes, deleting files): a fresh Sonnet 5.6 context reads just
   `spec.md`. Commands and rules: `references/workflow.md`, "Checks with fresh context".
 - Do not present the spec on its own. Generate `plan.md` and `tasks.md` with
-  Spec Kit, then `state plan-ready`.
+  Spec Kit: at most 4 exact tests per task, known edge cases decided. Then `state plan-ready`.
 - **Plan check, always:** a fresh read-only Sonnet 5.6 context judges whether the
   implementer model can do every task as written and within its context. Record
   it as described there; without it `state approve` is refused.
@@ -109,9 +109,10 @@ one approval of spec and plan. Everything after that runs without them.
 - Changes: `state request-changes --note "..."`, revise spec or plan, then
   `plan-ready`, the checks that are due again, and a new approval.
 - **The approval holds for exactly this content** of `spec.md`, `plan.md` and
-  `tasks.md`. After any other change than ticking tasks off, `start-implement`
-  and every later step refuse with `approval_required`. Never edit these files
-  after the approval on your own, not even a status line.
+  `tasks.md`; commit them. After any change except ticking tasks off, every later
+  step refuses with `approval_required`. Never edit them on your own. For a correction
+  that leaves scope, behavior and data model alone, show the user the diff of `state amend`;
+  only they can approve it, never you (`references/workflow.md`, "Small corrections").
 
 ### 3. Autonomous implementation with evidence
 
@@ -121,10 +122,12 @@ one approval of spec and plan. Everything after that runs without them.
   verified. Diagnose and fix failures yourself; never ask for routine decisions,
   progress or permission to continue. **Interrupt only for** an open product
   decision, missing access, an outside dependency, or after two failed reviews.
-- Decompose into tasks/small bundles. Use fresh subagent/worker contexts where
-  the host supports it (see `references/harness-adapters.md`), passing only the
-  spec excerpt, task brief, relevant files and relevant test results. No giant
-  logs. Strong models only for planning, real blocker decisions and review.
+- One task or small bundle per fresh subagent/worker context where the host
+  supports it (`references/harness-adapters.md`), with the implementer brief from
+  `references/workflow.md`. No giant logs. If `route --role implementer` shows a time
+  limit, stop the task when it is reached and hand it to a stronger model.
+- **Accept a task only** after comparing every required test with the brief, point by
+  point. Return it if a check is missing or weaker (`references/workflow.md`, "Accepting a task").
 - **Evidence, not claims:** read the actual code before editing. Never invent
   files, APIs, commands or test results. Every claim in a plan, task report or
   final report needs evidence: file/line, executed command, test result or diff.

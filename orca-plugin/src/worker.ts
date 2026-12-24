@@ -46,7 +46,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('config.save', async ({ config }) => {
     if (!isValidConfig(config) || !hasSupportedReasoning(config)) {
-      const err = new Error('Config needs version 1, a preset, all four roles with harness/model and a reasoning level the model supports, and limits.maxReviewRounds') as Error & { code?: string }
+      const err = new Error('Config needs version 1, a preset, all four roles with harness/model and a reasoning level the model supports, and valid limits') as Error & { code?: string }
       err.code = 'invalid_config'
       throw err
     }

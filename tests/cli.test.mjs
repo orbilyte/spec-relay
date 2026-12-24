@@ -376,6 +376,90 @@ test('state CLI drives blocker gate, evidence, review and Definition-of-Done fin
   }
 })
 
+test('the time limit per task comes from the preset, can be changed and is part of the implementer route', () => {
+  const home = tempDir()
+  try {
+    const env = { HOME: home, SPEC_RELAY_CONFIG: path.join(home, 'config.json'), ORCA_TERMINAL_HANDLE: 'test' }
+    const route = (role) => runCli(['route', '--role', role, '--json'], { cwd: home, env }).json.route.maxTaskMinutes
+    assert.equal(runCli(['setup', '--preset', 'qwen4-local', '--json'], { cwd: home, env }).status, 0)
+    assert.equal(route('implementer'), 30)
+    assert.equal(route('reviewer'), undefined)
+    let res = runCli(['config', 'set', '--max-task-minutes', '45'], { cwd: home, env })
+    assert.match(res.stdout, /maxTaskMinutes: 45/)
+    assert.equal(route('implementer'), 45)
+    res = runCli(['route', '--role', 'implementer'], { cwd: home, env })
+    assert.match(res.stdout, /Time limit: 45 minutes per task/)
+    res = runCli(['config', 'set', '--max-task-minutes', '0', '--json'], { cwd: home, env })
+    assert.equal(res.json.error.code, 'config_invalid')
+    res = runCli(['config', 'set', '--max-task-minutes=', '--json'], { cwd: home, env })
+    assert.equal(res.json.error.code, 'config_invalid')
+    // Other presets have no limit.
+    assert.equal(runCli(['setup', '--preset', 'claude', '--json'], { cwd: home, env }).status, 0)
+    assert.equal(route('implementer'), undefined)
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('state amend shows the diff to the approved files and changes nothing until it is confirmed', () => {
+  const dir = tempDir()
+  try {
+    const feature = path.join(dir, 'specs', '001-demo')
+    const run = (...args) => runCli(['state', args[0], feature, ...args.slice(1), '--json'], { cwd: dir })
+    const git = (...args) => {
+      const res = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: dir, encoding: 'utf8' })
+      assert.equal(res.status, 0, res.stderr)
+    }
+    run('init')
+    fs.writeFileSync(path.join(feature, 'spec.md'), '# Spec\n')
+    fs.writeFileSync(path.join(feature, 'plan.md'), '# Plan\nUse 512 bytes\n')
+    fs.writeFileSync(path.join(feature, 'tasks.md'), '- [ ] T001 Build\n')
+    run('spec-draft')
+    run('plan-ready')
+    run('evidence', '--kind', 'review', '--check', 'plan', '--status', 'pass', '--summary', 'ok')
+    run('approve', '--by', 'user')
+    assert.equal(run('start-implement').status, 0)
+    const planFile = path.join(feature, 'plan.md')
+    fs.writeFileSync(planFile, '# Plan\nUse 1000 bytes\n')
+
+    // Without the approved text there is no diff to show.
+    let res = run('amend')
+    assert.equal(res.json.error.code, 'approved_text_missing')
+    fs.writeFileSync(planFile, '# Plan\nUse 512 bytes\n')
+    git('init', '-q')
+    git('add', '.')
+    git('commit', '-qm', 'Approved')
+    // Later commits, also with ticked tasks, do not hide the approved version.
+    fs.writeFileSync(planFile, '# Plan\nUse 1000 bytes\n')
+    fs.writeFileSync(path.join(feature, 'tasks.md'), '- [x] T001 Build\n')
+    git('commit', '-qam', 'Correct the plan')
+
+    const before = fs.readFileSync(path.join(feature, 'state.json'), 'utf8')
+    res = run('amend')
+    assert.equal(res.status, 0, res.stderr)
+    assert.deepEqual(res.json.changed, ['plan.md'])
+    assert.match(res.json.diff, /-Use 512 bytes\n\+Use 1000 bytes/)
+    assert.doesNotMatch(res.json.diff, /T001/)
+    assert.equal(fs.readFileSync(path.join(feature, 'state.json'), 'utf8'), before)
+
+    assert.equal(run('amend', '--by', 'maintainer', '--reason', 'Round number').json.error.code, 'confirmation_required')
+    assert.equal(run('amend', '--confirm', res.json.confirm).json.error.code, 'invalid_payload')
+    assert.equal(fs.readFileSync(path.join(feature, 'state.json'), 'utf8'), before)
+    // Personal git settings cannot hide the change.
+    fs.writeFileSync(path.join(dir, 'attributes'), '*.md binary\n')
+    const config = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.attributesFile', GIT_CONFIG_VALUE_0: path.join(dir, 'attributes') }
+    assert.match(runCli(['state', 'amend', feature, '--json'], { cwd: dir, env: config }).json.diff, /\+Use 1000 bytes/)
+    res = run('event', '--event', 'amend_approval', '--by', 'maintainer', '--reason', 'Round number', '--confirm', res.json.confirm)
+    assert.equal(res.status, 0, res.stderr)
+    assert.equal(res.json.status.amendments[0].by, 'maintainer')
+    assert.equal(run('evidence', '--kind', 'report', '--summary', 'x').status, 0)
+    // The old text stays out of the state files.
+    assert.doesNotMatch(fs.readFileSync(path.join(feature, 'state.json'), 'utf8'), /512/)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('smoke mock run is offline and reports all scenarios', () => {
   for (const preset of ['claude', 'opencode-orca', 'codex']) {
     const res = runCli(['smoke', '--preset', preset, '--json'], { cwd: REPO_ROOT })

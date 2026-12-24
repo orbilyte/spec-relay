@@ -19,7 +19,7 @@ import {
 
 const TOP_LEVEL_KEYS = new Set(['$schema', 'version', 'preset', 'harness', 'roles', 'limits'])
 const ROLE_KEYS = new Set(['harness', 'model', 'reasoning'])
-const LIMIT_KEYS = new Set(['maxReviewRounds'])
+const LIMIT_KEYS = new Set(['maxReviewRounds', 'maxTaskMinutes'])
 
 function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -124,6 +124,10 @@ export function validateConfigDoc(doc, { partial = false, source = 'config' } = 
       if (!Number.isInteger(n) || n < 1 || n > 10) {
         throw configError('"limits.maxReviewRounds" must be an integer between 1 and 10', source)
       }
+    }
+    const minutes = doc.limits.maxTaskMinutes
+    if (minutes !== undefined && (!Number.isInteger(minutes) || minutes < 1)) {
+      throw configError('"limits.maxTaskMinutes" must be a whole number of minutes, at least 1', source)
     }
   }
   if (!partial) {
@@ -284,6 +288,6 @@ export function formatConfig(config) {
     const role = config.roles[roleName]
     lines.push(`${roleName.padEnd(12)} ${role.harness.padEnd(9)} ${role.model} (${role.reasoning})`)
   }
-  lines.push('', `maxReviewRounds: ${config.limits.maxReviewRounds}`)
+  lines.push('', ...Object.entries(config.limits).map(([name, value]) => `${name}: ${value}`))
   return lines.join('\n')
 }

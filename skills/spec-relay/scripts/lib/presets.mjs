@@ -99,9 +99,11 @@ export const PRESETS = {
     title: 'Qwen4 local (Claude plans)',
     description: 'Opus 5.6 plans and reviews, Sonnet 5.6 coordinates, a local model implements via OpenCode. Runs in Orca. Template: set your own model with config set --implementer-model.',
     harness: 'orca',
+    // A local model can get stuck. A flawless task took 25 minutes, so less than 30 is too short.
+    limits: { maxTaskMinutes: 30 },
     roles: {
       ...roles('claude', 'claude-opus-5-6', 'claude-sonnet-5-6', 'high', 'high'),
-      implementer: { harness: 'opencode', model: 'orbilyte/qwen4-local', reasoning: 'high' }
+      implementer: { harness: 'opencode', model: 'orbilyte/qwen4-local', reasoning: 'low' }
     }
   }
 }
@@ -116,7 +118,7 @@ export function getPreset(name) {
     preset: preset.name,
     harness: preset.harness || DEFAULT_HARNESS,
     roles: structuredClone(preset.roles),
-    limits: { ...DEFAULT_LIMITS }
+    limits: { ...DEFAULT_LIMITS, ...preset.limits }
   }
 }
 

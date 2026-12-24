@@ -116,9 +116,9 @@ export const PRESET_CONFIGS: Record<string, RelayConfig> = {
     harness: 'orca',
     roles: {
       ...roles('claude', 'claude-opus-5-6', 'claude-sonnet-5-6', 'high', 'high'),
-      implementer: { harness: 'opencode', model: 'orbilyte/qwen4-local', reasoning: 'high' }
+      implementer: { harness: 'opencode', model: 'orbilyte/qwen4-local', reasoning: 'low' }
     },
-    limits: { maxReviewRounds: 2 }
+    limits: { maxReviewRounds: 2, maxTaskMinutes: 30 }
   }
 }
 
@@ -195,6 +195,8 @@ export function isValidConfig(value: unknown): value is RelayConfig {
     if (typeof entry.reasoning !== 'string' || !entry.reasoning.trim()) return false
   }
   if (!config.limits || !Number.isInteger(config.limits.maxReviewRounds)) return false
+  const minutes = config.limits.maxTaskMinutes
+  if (minutes !== undefined && (!Number.isInteger(minutes) || minutes < 1)) return false
   return true
 }
 
