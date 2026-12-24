@@ -37,6 +37,7 @@ import {
   describeState,
   evaluateDefinitionOfDone,
   loadState,
+  previewAmendment,
   readDocuments,
   saveState,
   statePath,
@@ -58,7 +59,8 @@ Commands:
   models [--harness <name>]   List models from Orca/OpenCode catalog or built-in fallback
   config show                 Show the effective merged config (preset < global < project)
   config set                  Write config: --preset, --harness auto|claude|codex|opencode|orca,
-                              --strong-*, --fast-*, --<role>-*, --scope global|project
+                              --strong-*, --fast-*, --<role>-*, --max-review-rounds, --max-task-minutes,
+                              --scope global|project
   config import --file <f>    Import a config exported by the Orca plugin or edited by hand
   config validate --file <f>  Validate a config file (complete or partial)
   config path                 Print global and project config paths
@@ -67,6 +69,8 @@ Commands:
   state init <feature-dir>    Create specs/<...>/state.json and blockers.md
   state show <feature-dir>    Show phase, blockers, assumptions, evidence and reviews
   state event <dir> --event <name> [--payload JSON]
+  state amend <feature-dir>   Show the diff to the approved files; the user confirms it with
+                              --by <name> --reason <text> --confirm <code>
   state <spec-draft|request-changes|plan-ready|approve|start-implement|submit-review|review|
          block|resolve-blocker|assume|evidence|dod|finish|escalate> <dir> ...
   smoke [--preset <name>]     Full mock dry run of the workflow (offline, no model calls)
@@ -164,8 +168,8 @@ function buildRoleOverride(flags) {
   if (maybeString(flags, 'preset')) override.preset = flags.preset
   if (maybeString(flags, 'harness')) override.harness = flags.harness
   if (Object.keys(roles).length > 0) override.roles = roles
-  if (typeof flags['max-review-rounds'] === 'string') {
-    override.limits = { maxReviewRounds: Number(flags['max-review-rounds']) }
+  for (const [flag, limit] of [['max-review-rounds', 'maxReviewRounds'], ['max-task-minutes', 'maxTaskMinutes']]) {
+    if (maybeString(flags, flag)) override.limits = { ...override.limits, [limit]: Number(flags[flag]) }
   }
   return override
 }
@@ -311,7 +315,7 @@ function cmdConfig(flags, positional) {
   }
   if (sub === 'set') {
     allowFlags(flags, [
-      'config', 'project-dir', 'scope', 'preset', 'harness', 'max-review-rounds',
+      'config', 'project-dir', 'scope', 'preset', 'harness', 'max-review-rounds', 'max-task-minutes',
       'strong-harness', 'strong-model', 'strong-reasoning',
       'fast-harness', 'fast-model', 'fast-reasoning',
       ...ROLE_NAMES.flatMap((role) => [`${role}-harness`, `${role}-model`, `${role}-reasoning`])
@@ -319,7 +323,7 @@ function cmdConfig(flags, positional) {
     const scope = maybeString(flags, 'scope') || 'global'
     const override = buildRoleOverride(flags)
     if (Object.keys(override).length === 0) {
-      throw new RelayError('missing_flag', 'config set needs at least one of --preset, --harness, --strong-*, --fast-* or --<role>-*')
+      throw new RelayError('missing_flag', 'config set needs at least one of --preset, --harness, --strong-*, --fast-*, --<role>-* or --max-*')
     }
     validateConfigDoc(override, { partial: true, source: 'config set' })
     if (scope === 'project') {
@@ -405,6 +409,7 @@ function cmdRoute(flags) {
     `Role: ${route.role}`,
     `Configured: ${route.harness} | ${route.model} | ${route.reasoning}`,
     effectiveLine,
+    ...(route.maxTaskMinutes ? [`Time limit: ${route.maxTaskMinutes} minutes per task`] : []),
     ...(route.execution.command ? [`Command: ${route.execution.command}`] : []),
     ...route.notes.map((note) => `Note: ${note}`)
   ].join('\n')
@@ -415,6 +420,7 @@ const STATE_ALIASES = {
   'spec-draft': { type: 'spec_draft', flags: ['note'] },
   'request-changes': { type: 'request_changes', flags: ['note'] },
   approve: { type: 'approve_spec', flags: ['by'] },
+  amend: { type: 'amend_approval', flags: ['by', 'reason', 'confirm'] },
   'plan-ready': { type: 'plan_ready', flags: ['note'] },
   'start-implement': { type: 'start_implementation', flags: ['note'] },
   'submit-review': { type: 'submit_review', flags: ['note'] },
@@ -437,6 +443,16 @@ function runStateEvent(featureDir, eventType, payload, flags) {
   const file = saveState(featureDir, next)
   const payloadOut = { ok: true, result, path: file, blockersPath: blockersPath(featureDir), status: stateStatus(next) }
   emit(payloadOut, flags, `${describeState(next)}\nNext: ${result.next || ''}\nState: ${file}\nBlockers: ${blockersPath(featureDir)}`)
+}
+
+/** First step of "state amend": show what the user has to confirm and record nothing. */
+function showAmendment(featureDir, flags) {
+  const preview = previewAmendment(featureDir, loadState(featureDir), readDocuments(featureDir))
+  emit(
+    { ok: true, ...preview },
+    flags,
+    `${preview.diff}\nNothing recorded yet. Show the user this diff. Only after they approved it:\n  state amend <feature-dir> --by "<their name>" --reason "<why>" --confirm ${preview.confirm}`
+  )
 }
 
 function tasksPath(featureDir, flags) {
@@ -536,6 +552,10 @@ function cmdState(flags, positional) {
   allowFlags(flags, alias.flags)
   const dir = positional[2]
   if (!dir) throw new RelayError('usage', `state ${sub} needs a feature directory`)
+  if (sub === 'amend' && !alias.flags.some((flag) => flag in flags)) {
+    showAmendment(path.resolve(dir), flags)
+    return
+  }
   const payload = {}
   for (const key of alias.flags) {
     if (typeof flags[key] === 'string') payload[key] = flags[key]

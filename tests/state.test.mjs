@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import {
+  amendmentCode,
   blockersPath,
   createState,
   describeState,
@@ -424,6 +425,66 @@ test('every later step refuses a plan that changed after the approval', () => {
   assert.equal(apply(implementing, 'block', { kind: 'product', reason: 'New plan?' }, changed).state.phase, 'blocked')
   const dod = evaluateDefinitionOfDone(validated, { documents: changed })
   assert.equal(dod.checks.find((c) => c.id === 'approval_current').ok, false)
+})
+
+/** The user confirms exactly the diff that belongs to the code. */
+function amend(state, documents, overrides = {}) {
+  const payload = { by: 'maintainer', reason: 'Typo in the plan', confirm: amendmentCode(state, documents), ...overrides }
+  return apply(state, 'amend_approval', payload, documents).state
+}
+
+test('amend: the user confirms a small change; evidence and review rounds stay, the final review must cover it', () => {
+  const amended = { ...DOCS, 'plan.md': '# Plan, typo fixed\n' }
+  const implementing = addTest(toImplementing('040-demo'))
+  const reviewing = apply(implementing, 'submit_review').state
+  const validated = addPullRequest(addReport(toValidated('040-demo')))
+  for (const from of [implementing, reviewing, validated]) {
+    let state = amend(from, amended)
+    // A review of the content before the change does not count for the final state.
+    assert.equal(state.phase, 'implementing')
+    assert.equal(evaluateDefinitionOfDone(state, { documents: amended }).checks.find((c) => c.id === 'independent_review').ok, false)
+    assert.deepEqual(state.evidence, from.evidence)
+    assert.deepEqual(state.reviews, from.reviews)
+    assert.equal(state.reviewRounds, from.reviewRounds)
+    assert.equal(state.approvedBy, 'user')
+    assert.deepEqual(state.amendments, [{ at: NOW, by: 'maintainer', reason: 'Typo in the plan', files: ['plan.md'] }])
+    assert.match(describeState(state), /amended by maintainer: plan\.md \(Typo in the plan\)/)
+    // The approval now holds for the new content only.
+    expectCode(() => apply(state, 'submit_review'), 'approval_required')
+    state = apply(state, 'submit_review', {}, amended).state
+    state = apply(state, 'review_result', { verdict: 'pass' }, amended).state
+    assert.equal(evaluateDefinitionOfDone(state, { documents: amended }).checks.find((c) => c.id === 'independent_review').ok, true)
+  }
+  let state = amend(validated, amended)
+  state = apply(apply(state, 'submit_review', {}, amended).state, 'review_result', { verdict: 'pass' }, amended).state
+  assert.equal(apply(state, 'finish', {}, amended).state.phase, 'done')
+})
+
+test('amend needs a name, a reason and the code of the shown diff', () => {
+  const amended = { ...DOCS, 'plan.md': '# Plan, typo fixed\n' }
+  const state = toImplementing('041-demo')
+  for (const missing of [{ by: undefined }, { by: ' ' }, { reason: undefined }, { reason: '' }]) {
+    expectCode(() => amend(state, amended, missing), 'invalid_payload')
+  }
+  for (const confirm of [undefined, '', 'yes', amendmentCode(state, DOCS)]) {
+    expectCode(() => amend(state, amended, { confirm }), 'confirmation_required')
+  }
+  // Changed again after the user saw the diff.
+  const later = { ...amended, 'spec.md': '# Other spec\n' }
+  expectCode(() => amend(state, later, { confirm: amendmentCode(state, amended) }), 'confirmation_required')
+})
+
+test('amend only changes an approval that is in use', () => {
+  const amended = { ...DOCS, 'plan.md': '# Plan, typo fixed\n' }
+  const state = toImplementing('042-demo')
+  expectCode(() => amend(state, DOCS), 'invalid_transition')
+  // Ticking a task off is not a change.
+  expectCode(() => amend(state, { ...DOCS, 'tasks.md': TASKS_OPEN }), 'invalid_transition')
+  expectCode(() => amend(state, { ...DOCS, 'plan.md': null }), 'files_missing')
+  const blocked = apply(state, 'block', { kind: 'product', reason: 'Late question' }).state
+  for (const other of [toPlanned('042-demo'), toApproved('042-demo'), blocked, toEscalated('042-demo')]) {
+    expectCode(() => amend(other, amended), 'invalid_transition')
+  }
 })
 
 test('a requested change goes back to the spec: checks, approval, tests and review are due again', () => {

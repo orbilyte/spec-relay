@@ -1,5 +1,7 @@
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { RelayError } from './errors.mjs'
 import { DEFAULT_LIMITS } from './presets.mjs'
@@ -22,6 +24,7 @@ export const EVENTS = [
   'spec_draft',
   'request_changes',
   'approve_spec',
+  'amend_approval',
   'plan_ready',
   'start_implementation',
   'add_assumption',
@@ -63,6 +66,7 @@ export function createState(feature, { maxReviewRounds = DEFAULT_LIMITS.maxRevie
     approvedAt: null,
     approvedBy: null,
     approvedFiles: null,
+    amendments: [],
     evidenceFrom: 0,
     assumptions: [],
     blockers: [],
@@ -126,16 +130,19 @@ function requireNoOpenBlockers(state, action) {
   }
 }
 
-/** Hashes the approved files. Ticking a task off is progress, not a change of the plan. */
+/** The content an approval covers. Ticking a task off is progress, not a change of the plan. */
+function approvalText(name, text) {
+  const unix = text.replaceAll('\r\n', '\n')
+  return name === 'tasks.md' ? unix.replace(TASK_LINE, '$1[ ]') : unix
+}
+
+function hash(text) {
+  return createHash('sha256').update(text).digest('hex')
+}
+
 function fingerprint(documents, files = APPROVED_FILES) {
   return Object.fromEntries(
-    files.map((name) => {
-      let text = documents[name]
-      if (typeof text !== 'string') return [name, null]
-      text = text.replaceAll('\r\n', '\n')
-      if (name === 'tasks.md') text = text.replace(TASK_LINE, '$1[ ]')
-      return [name, createHash('sha256').update(text).digest('hex')]
-    })
+    files.map((name) => [name, typeof documents[name] === 'string' ? hash(approvalText(name, documents[name])) : null])
   )
 }
 
@@ -150,10 +157,23 @@ function requireApprovedFiles(state, documents) {
   if (changed.length > 0) {
     fail(
       'approval_required',
-      `Changed since the approval: ${changed.join(', ')}. Restore the approved content, or run "state request-changes" and get a new approval`,
+      `Changed since the approval: ${changed.join(', ')}. Restore the approved content, or get the change approved: "state amend" if scope, behavior and data model stay the same, otherwise "state request-changes"`,
       { changed }
     )
   }
+}
+
+/** Stands for one diff: from the approved files to the current ones. */
+export function amendmentCode(state, documents) {
+  return hash(JSON.stringify([state.approvedFiles, fingerprint(documents)])).slice(0, 12)
+}
+
+function requireAmendable(state, documents) {
+  requirePhase(state, APPROVAL_BOUND_PHASES, 'amend_approval')
+  requirePlanFiles(documents)
+  const changed = changedFiles(state.approvedFiles, documents)
+  if (changed.length === 0) fail('invalid_transition', 'Nothing to amend: the approved files are unchanged')
+  return changed
 }
 
 function requirePlanFiles(documents) {
@@ -236,6 +256,8 @@ export function evaluateDefinitionOfDone(state, { documents = {} } = {}) {
   const changed = changedFiles(state.approvedFiles, documents)
   const pullRequest = currentEvidence(state).findLast((entry) => entry.kind === 'pull-request')
   const review = lastReview(state)
+  // Back in the build, for example after an amendment, a passed review did not see the final state.
+  const reviewDue = review?.verdict === 'pass' && !['validated', 'done'].includes(activePhase(state))
   const checks = [
     {
       id: 'approval_current',
@@ -262,8 +284,8 @@ export function evaluateDefinitionOfDone(state, { documents = {} } = {}) {
     },
     {
       id: 'independent_review',
-      ok: Boolean(review) && review.verdict === 'pass',
-      detail: review ? `last review verdict: ${review.verdict}` : 'no review recorded'
+      ok: Boolean(review) && review.verdict === 'pass' && !reviewDue,
+      detail: reviewDue ? 'a new review of the final state is due' : review ? `last review verdict: ${review.verdict}` : 'no review recorded'
     },
     {
       id: 'report_recorded',
@@ -288,7 +310,7 @@ export function evaluateDefinitionOfDone(state, { documents = {} } = {}) {
 
 /** Brings a state file of an older version up to date. Changes and returns the given state. */
 export function upgradeState(state, now = new Date().toISOString()) {
-  for (const list of ['evidence', 'blockers', 'assumptions', 'reviews']) {
+  for (const list of ['evidence', 'blockers', 'assumptions', 'reviews', 'amendments']) {
     if (!Array.isArray(state[list])) state[list] = []
   }
   // An escalation used to be final: no blocker to resolve and no phase to return to.
@@ -379,6 +401,22 @@ export function transition(previousState, event, { now = new Date().toISOString(
       state.approvedBy = payload.by || 'user'
       state.approvedFiles = fingerprint(documents)
       result.next = 'start_implementation, then work on without asking until the pull request is open'
+      break
+    }
+    case 'amend_approval': {
+      const files = requireAmendable(state, documents)
+      const by = typeof payload.by === 'string' ? payload.by.trim() : ''
+      const reason = typeof payload.reason === 'string' ? payload.reason.trim() : ''
+      if (!by) fail('invalid_payload', 'amend_approval needs "by": the name of the person who approved the diff')
+      if (!reason) fail('invalid_payload', 'amend_approval needs a non-empty "reason"')
+      if (payload.confirm !== amendmentCode(state, documents)) {
+        fail('confirmation_required', 'The code does not belong to the current files. Run "state amend" without options, show the user this diff and use its code')
+      }
+      state.approvedFiles = fingerprint(documents)
+      state.amendments.push({ at: now, by, reason, files })
+      // Evidence and review rounds stay, but the final review has to see these files.
+      state.phase = 'implementing'
+      result.next = 'finish the tasks, then submit_review: the independent review must cover the amended files'
       break
     }
     case 'start_implementation': {
@@ -662,6 +700,33 @@ export function readDocuments(featureDir, tasksFile = path.join(featureDir, 'tas
   )
 }
 
+/** The approved text of a file from the git history; state.json only keeps its hash. */
+function approvedText(featureDir, name, approvedHash) {
+  const git = (...args) => spawnSync('git', args, { cwd: featureDir, encoding: 'utf8' }).stdout || ''
+  for (const commit of git('log', '--format=%H', '--', name).split('\n').filter(Boolean)) {
+    const text = approvalText(name, git('show', `${commit}:./${name}`))
+    if (hash(text) === approvedHash) return text
+  }
+  return fail('approved_text_missing', `The approved ${name} is not in the git history of this branch, so there is no diff to show. Restore it, or use "state request-changes"`, { file: name })
+}
+
+/** What the user has to confirm for "state amend": the diff to the approved files and its code. Changes nothing. */
+export function previewAmendment(featureDir, state, documents) {
+  const changed = requireAmendable(state, documents)
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spec-relay-amend-'))
+  try {
+    for (const side of ['approved', 'current']) fs.mkdirSync(path.join(dir, side))
+    for (const name of changed) {
+      fs.writeFileSync(path.join(dir, 'approved', name), approvedText(featureDir, name, state.approvedFiles[name]))
+      fs.writeFileSync(path.join(dir, 'current', name), approvalText(name, documents[name]))
+    }
+    const { stdout } = spawnSync('git', ['diff', '--no-index', '--no-color', '--no-ext-diff', 'approved', 'current'], { cwd: dir, encoding: 'utf8' })
+    return { changed, diff: stdout, confirm: amendmentCode(state, documents) }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 export function loadState(featureDir) {
   const file = statePath(featureDir)
   let raw
@@ -700,6 +765,7 @@ export function stateStatus(state) {
     maxReviewRounds: state.maxReviewRounds,
     approvedAt: state.approvedAt,
     approvedBy: state.approvedBy,
+    amendments: state.amendments,
     openBlockers: openBlockerCount(state),
     blockers: state.blockers,
     assumptions: state.assumptions.length,
@@ -719,6 +785,9 @@ export function describeState(state) {
     `Open blockers: ${openBlockerCount(state)} | Assumptions: ${state.assumptions.length} | Evidence: ${state.evidence ? state.evidence.length : 0}`,
     `Verification evidence: ${hasVerificationEvidence(state) ? 'yes' : 'no'} | Report evidence: ${hasReportEvidence(state) ? 'yes' : 'no'}`
   ]
+  for (const amendment of state.amendments) {
+    lines.push(`  amended by ${amendment.by}: ${amendment.files.join(', ')} (${amendment.reason})`)
+  }
   for (const blocker of state.blockers) {
     lines.push(
       `  [${blocker.status}] ${blocker.id} ${blocker.kind}: ${blocker.reason}${blocker.decision ? ` -> decision: ${blocker.decision} (${blocker.rationale})` : ''}`

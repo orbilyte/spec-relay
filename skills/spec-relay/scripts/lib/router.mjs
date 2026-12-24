@@ -229,6 +229,8 @@ export function routeRole(config, role, { env = process.env, hostInfo } = {}) {
       reasoning: execution.reasoning,
       mode: execution.mode
     },
+    // The limit belongs to the configured model, not to a fallback.
+    maxTaskMinutes: role === 'implementer' && execution.mode !== 'host-fallback' ? config.limits.maxTaskMinutes : undefined,
     execution,
     subagent,
     launch: { orcaWorkerStart, cli },

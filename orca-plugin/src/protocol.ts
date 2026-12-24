@@ -14,6 +14,7 @@ export interface RelayConfig {
   roles: Record<RelayRole, RoleAssignment>
   limits: {
     maxReviewRounds: number
+    maxTaskMinutes?: number
   }
 }
 

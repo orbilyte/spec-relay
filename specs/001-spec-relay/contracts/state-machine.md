@@ -7,11 +7,15 @@ Module: `skills/spec-relay/scripts/lib/state.mjs`
   (pure, never mutates the input; `documents` is the current text of `spec.md`,
   `plan.md` and `tasks.md`, see `readDocuments(dir)`)
 - `evaluateDefinitionOfDone(state, { documents }) -> { ok, checks, tasks }`
+- `previewAmendment(dir, state, documents) -> { changed, diff, confirm }` reads the
+  approved text from the git history and records nothing
 - `loadState(dir)`, `saveState(dir, state)` use `<dir>/state.json` and mirror
   `<dir>/blockers.md` (`renderBlockersMarkdown`)
 - Errors are `RelayError` with `code`:
   - `approval_required` — `start_implementation` without recorded approval, or this
     and every later step after an approved file changed
+  - `confirmation_required` — `amend_approval` without the code of the current diff
+  - `approved_text_missing` — `previewAmendment` cannot find an approved file in the git history
   - `blocked` — `plan_ready`, `approve_spec` or `start_implementation` with
     open blockers
   - `check_required` — `approve_spec` without a plan check, or a check that failed
@@ -48,5 +52,8 @@ Invariants (covered by `tests/state.test.mjs` and `relay smoke`):
 6. `state.json` is durable: save/load mid-workflow preserves phase, approval,
    blockers, assumptions, evidence, reviews and history.
 7. `request_changes` clears the approval; earlier evidence no longer counts.
-8. State files of older versions load: a running build continues, a build that has
+8. `amend_approval` binds the approval to the current files only with name, reason and
+   the code of the shown diff. Evidence, reviews and rounds stay; it returns to
+   `implementing`, and only a review after it counts for the Definition of Done.
+9. State files of older versions load: a running build continues, a build that has
    not started needs the approval of spec and plan.

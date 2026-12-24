@@ -13,9 +13,11 @@
     "implementer": { "harness": "...", "model": "...", "reasoning": "..." },
     "coordinator": { "harness": "...", "model": "...", "reasoning": "..." }
   },
-  "limits": { "maxReviewRounds": 2 }
+  "limits": { "maxReviewRounds": 2, "maxTaskMinutes": 30 }
 }
 ```
+
+`maxTaskMinutes` is optional; only `qwen4-local` sets it.
 
 - Validation: allowed top-level keys (`$schema`, `version`, `preset`,
   `harness`, `roles`, `limits`); `harness` must be one of
@@ -65,6 +67,7 @@ Output of `routeRole`/`route --role`:
 | `maxReviewRounds` | number | Default 2, configurable 1–10 |
 | `approvedAt`, `approvedBy` | string \| null | Explicit approval of spec and plan |
 | `approvedFiles` | `{ file: sha256 }` \| null | Approved content of `spec.md`, `plan.md` and `tasks.md` (task checkboxes ignored); missing in state files of older versions |
+| `amendments[]` | `{ at, by, reason, files }` | Small corrections the user confirmed after the approval |
 | `evidenceFrom` | number | Index of the first evidence entry since the last requested change; earlier entries stay in the log but no longer count |
 | `assumptions[]` | `{ text, kind, at }` | Technical defaults (`technical-default` for technical blocks) |
 | `blockers[]` | `{ id, kind, reason, status: open\|resolved, decision, rationale, at, resolvedAt? }` | Product/access/dependency blockers and escalations (`escalation`); resolved entries carry decision + rationale |
@@ -83,6 +86,7 @@ Output of `routeRole`/`route --role`:
 | `resolve_blocker` | blocked, escalated | unchanged or previousPhase | requires decision + rationale; `id` needed if several open; resumes when last resolved; resets `reviewRounds` if the review limit was reached |
 | `plan_ready` | spec_draft | planned | fails `blocked` with open blockers, `files_missing` without spec, plan or tasks, `check_required` after a failed or outdated spec check |
 | `approve_spec` | planned | planned | fails `blocked` with open blockers, `check_required` without a plan check of the current files or with an outdated spec check; records approval and content |
+| `amend_approval` | implementing, reviewing, validated | implementing | needs `by`, `reason` and `confirm` (code of the current diff, else `confirmation_required`); updates `approvedFiles`, keeps evidence, reviews and `reviewRounds` |
 | `start_implementation` | planned, validated | implementing | from `validated` it resets `reviewRounds`, so a new review is due; fails `approval_required` without approval or if an approved file changed, `blocked` with open blockers |
 | `add_assumption` | any active | unchanged | appends assumption |
 | `add_evidence` | any active | unchanged | validates evidence kind-specific fields; a check only in `spec_draft` (`spec`) or `planned` (`spec`, `plan`), also while blocked from there; a second `fail` since the last requested change moves to blocked, after that `check_limit`; `pull-request` only in `validated` |
@@ -102,7 +106,7 @@ From `implementing` on, `add_evidence`, `submit_review`, `review_result` and
 
 Checks: `approval_current` (approved, and the files are unchanged), `tasks_complete` (checklist in `tasks.md` all `[x]`, at least one task),
 `verification_evidence` (test/command with status `pass|deviation`),
-`independent_review` (last verdict `pass`), `report_recorded` (evidence kind
+`independent_review` (last verdict `pass`, and not back in the build since), `report_recorded` (evidence kind
 `report`), `pull_request` (link or documented deviation), `no_open_blockers`. `{ ok, checks[], tasks }`.
 
 ## blockers.md

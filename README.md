@@ -111,7 +111,7 @@ After the check, you approve spec and plan. If the agent then changes the plan, 
 
 ```console
 $ relay state start-implement specs/001-csv-export
-Error [approval_required]: Changed since the approval: plan.md. Restore the approved content, or run "state request-changes" and get a new approval
+Error [approval_required]: Changed since the approval: plan.md. Restore the approved content, or get the change approved: "state amend" if scope, behavior and data model stay the same, otherwise "state request-changes"
 ```
 
 With the approved plan, the build starts. If the agent tries to hand over without proof, it is refused:

@@ -11,13 +11,14 @@ All commands accept `--json` and emit `{ ok: true, ... }` or
 | `models` | `--harness <claude\|codex\|opencode>` | `result[harness] = { source: orca\|catalog, models[] }` |
 | `config show` | `--config <p> --project-dir <d>` | effective `config`, `preset`, `sources`, `paths` |
 | `config path` | `--config <p>` | `globalPath`, `projectPath` |
-| `config set` | `--preset`, `--harness auto\|claude\|codex\|opencode\|orca`, `--strong-{harness,model,reasoning}`, `--fast-*`, `--<role>-{harness,model,reasoning}`, `--max-review-rounds`, `--scope global\|project`, `--config`, `--project-dir` | `path`, `config` |
+| `config set` | `--preset`, `--harness auto\|claude\|codex\|opencode\|orca`, `--strong-{harness,model,reasoning}`, `--fast-*`, `--<role>-{harness,model,reasoning}`, `--max-review-rounds`, `--max-task-minutes`, `--scope global\|project`, `--config`, `--project-dir` | `path`, `config` |
 | `config import` | `--file <f> --scope --config --project-dir` | imports complete or partial JSON |
 | `config validate` | `--file <f>` | `partial`, `config` |
-| `route` | `--role <planner\|implementer\|reviewer\|coordinator>` | `host` (HostInfo), `route { role, harness, model, reasoning, execution { mode, targetHarness, model, reasoning, command, requested?, notes }, effective, launch, notes }` |
+| `route` | `--role <planner\|implementer\|reviewer\|coordinator>` | `host` (HostInfo), `route { role, harness, model, reasoning, execution { mode, targetHarness, model, reasoning, command, requested?, notes }, effective, maxTaskMinutes?, launch, notes }` |
 | `state init` | `<feature-dir> [--feature <name>] [--max-review-rounds <n>]` | writes `state.json` + `blockers.md` |
 | `state show` | `<feature-dir>` | `status`, `state`, `paths {state, blockers}` |
 | `state spec-draft` / `plan-ready` / `approve --by` / `request-changes --note` / `start-implement` / `submit-review` / `review --verdict pass\|needs_fix [--note]` | `<feature-dir>` | `result`, `status` |
+| `state amend` | `<feature-dir>`, then `--by <name> --reason <text> --confirm <code>` | without options `changed[]`, `diff`, `confirm`, nothing recorded; with them `result`, `status` |
 | `state block` | `<feature-dir> --kind product\|access\|dependency\|technical --reason <text>` | technical → assumption; others → blocked |
 | `state resolve-blocker` | `<feature-dir> [--id B1] --decision <text> --rationale <text>` | resolves blocker; resumes after last open blocker |
 | `state assume` | `<feature-dir> --text <text> [--kind]` | appends assumption |
@@ -33,7 +34,7 @@ All commands accept `--json` and emit `{ ok: true, ... }` or
 
 Error codes include `config_invalid`, `unknown_preset`, `unknown_flag`,
 `unknown_command`, `missing_flag`, `invalid_flag`, `invalid_scope`,
-`invalid_payload`, `unknown_role`, `unknown_harness`, `approval_required`,
+`invalid_payload`, `unknown_role`, `unknown_harness`, `approval_required`, `confirmation_required`, `approved_text_missing`,
 `blocked`, `check_required`, `check_limit`, `files_missing`, `evidence_required`, `dod_incomplete`, `invalid_transition`,
 `invalid_event`, `state_missing`, `state_exists`, `speckit_missing`,
 `speckit_failed`, `skill_missing`.

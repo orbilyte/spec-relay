@@ -47,7 +47,9 @@ merge per field: project over global over preset.
   (`<provider>/<model>#<low|high|max>`), stored here as `reasoning`.
   `orbilyte/qwen4-local` supports `low|high|xhigh`; other levels fail with
   `config_invalid`.
-- Unknown keys, harnesses or an invalid `maxReviewRounds` fail with
+- `limits.maxTaskMinutes` (optional, whole minutes): time limit per implementer
+  task. The coordinator enforces it, not a script (`workflow.md`, "Accepting a task").
+- Unknown keys, harnesses or invalid `limits` fail with
   `config_invalid` instead of being ignored.
 
 ## Built-in presets (verified 2026-12-16, `qwen4-local` 2026-12-24)
@@ -124,6 +126,8 @@ node scripts/relay.mjs config set --scope project --preset qwen4-local --impleme
   <https://opencode.ai/docs/models/>.
 - **Reasoning:** the preset uses `high`. Orca refuses a level it cannot confirm
   for your model; then start the worker without `--effort`.
+- **Time limit:** the preset allows 30 minutes per task. Change it with
+  `config set --max-task-minutes <n>`. 15 was too short: a flawless task took 25.
 - **Host:** the preset runs in Orca, because Claude plans and reviews. To run
   everything in OpenCode, start from `opencode-orca` and set `--fast-model`.
 

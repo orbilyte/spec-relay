@@ -118,7 +118,7 @@ export const PRESET_CONFIGS: Record<string, RelayConfig> = {
       ...roles('claude', 'claude-opus-5-6', 'claude-sonnet-5-6', 'high', 'high'),
       implementer: { harness: 'opencode', model: 'orbilyte/qwen4-local', reasoning: 'high' }
     },
-    limits: { maxReviewRounds: 2 }
+    limits: { maxReviewRounds: 2, maxTaskMinutes: 30 }
   }
 }
 
