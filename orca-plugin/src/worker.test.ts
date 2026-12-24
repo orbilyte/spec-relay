@@ -94,5 +94,14 @@ test('rejects an incomplete config', async () => {
     levelError = caught
   }
   assert.match(String(levelError), /invalid_config|Config needs/)
+  let limitError: unknown
+  try {
+    const config = cloneConfig(PRESET_CONFIGS['qwen4-local'])
+    config.limits.maxTaskMinutes = 0
+    await worker.request('config.save', { config })
+  } catch (caught) {
+    limitError = caught
+  }
+  assert.match(String(limitError), /invalid_config|Config needs/)
   await worker.deactivate()
 })

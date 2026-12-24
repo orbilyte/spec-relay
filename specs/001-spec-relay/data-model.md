@@ -92,7 +92,7 @@ Output of `routeRole`/`route --role`:
 | `add_evidence` | any active | unchanged | validates evidence kind-specific fields; a check only in `spec_draft` (`spec`) or `planned` (`spec`, `plan`), also while blocked from there; a second `fail` since the last requested change moves to blocked, after that `check_limit`; `pull-request` only in `validated` |
 | `submit_review` | implementing | reviewing | fails `evidence_required` without test/command/file/diff evidence |
 | `review_result` pass | reviewing | validated | requires verification evidence (test/command pass or deviation) |
-| `review_result` needs_fix | reviewing | implementing (round < max) or escalated (round >= max) | requires findings note; the escalation opens a blocker with the findings |
+| `review_result` needs_fix | reviewing | implementing, or escalated once `maxReviewRounds` reviews failed | requires findings note; the escalation opens a blocker with the findings |
 | `finish` | validated | done | requires full DoD; else `dod_incomplete` |
 | `escalate` | any active | escalated | stores `previousPhase` and opens a blocker with the reason |
 

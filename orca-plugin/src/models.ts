@@ -195,6 +195,8 @@ export function isValidConfig(value: unknown): value is RelayConfig {
     if (typeof entry.reasoning !== 'string' || !entry.reasoning.trim()) return false
   }
   if (!config.limits || !Number.isInteger(config.limits.maxReviewRounds)) return false
+  const minutes = config.limits.maxTaskMinutes
+  if (minutes !== undefined && (!Number.isInteger(minutes) || minutes < 1)) return false
   return true
 }
 

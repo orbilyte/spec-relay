@@ -34,7 +34,7 @@ All commands accept `--json` and emit `{ ok: true, ... }` or
 
 Error codes include `config_invalid`, `unknown_preset`, `unknown_flag`,
 `unknown_command`, `missing_flag`, `invalid_flag`, `invalid_scope`,
-`invalid_payload`, `unknown_role`, `unknown_harness`, `approval_required`, `confirmation_required`, `approved_text_missing`,
+`invalid_payload`, `unknown_role`, `unknown_harness`, `approval_required`, `confirmation_required`, `approved_text_missing`, `diff_failed`,
 `blocked`, `check_required`, `check_limit`, `files_missing`, `evidence_required`, `dod_incomplete`, `invalid_transition`,
 `invalid_event`, `state_missing`, `state_exists`, `speckit_missing`,
 `speckit_failed`, `skill_missing`.

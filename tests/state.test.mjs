@@ -460,6 +460,36 @@ test('amend: the user confirms a small change; evidence and review rounds stay, 
   assert.equal(apply(state, 'finish', {}, amended).state.phase, 'done')
 })
 
+test('after an amendment only failed reviews use up the limit', () => {
+  const amended = { ...DOCS, 'plan.md': '# Plan, typo fixed\n' }
+  const review = (state, verdict, documents = amended) =>
+    apply(apply(state, 'submit_review', {}, documents).state, 'review_result', { verdict, note: 'src/a.ts:3' }, documents).state
+  // One passed review before the amendment, so this is the first failed one.
+  let state = review(amend(toValidated('043-demo'), amended), 'needs_fix')
+  assert.equal(state.phase, 'implementing')
+  assert.equal(review(state, 'needs_fix').phase, 'escalated')
+  // A failed review from before the amendment still counts, also after an unrelated blocker.
+  state = review(review(addTest(toImplementing('043-demo')), 'needs_fix', DOCS), 'pass', DOCS)
+  state = apply(amend(state, amended), 'block', { kind: 'product', reason: 'Late question' }, amended).state
+  state = apply(state, 'resolve_blocker', { decision: 'x', rationale: 'y' }, amended).state
+  assert.equal(review(state, 'needs_fix').phase, 'escalated')
+})
+
+test('amendments of an earlier approval are not shown for the current one', () => {
+  const amended = { ...DOCS, 'plan.md': '# Plan, typo fixed\n' }
+  let state = apply(amend(toImplementing('044-demo'), amended), 'request_changes', { note: 'x' }, amended).state
+  assert.doesNotMatch(describeState(state), /amended by/)
+  state = { ...state, approvedAt: '2026-12-17T00:00:00.000Z' }
+  assert.doesNotMatch(describeState(state), /amended by/)
+  assert.equal(state.amendments.length, 1)
+})
+
+test('the refusal names state amend only where it works', () => {
+  const changed = { ...DOCS, 'plan.md': '# Plan, typo fixed\n' }
+  assert.throws(() => apply(toApproved('045-demo'), 'start_implementation', {}, changed), (err) => !/state amend/.test(err.message))
+  assert.throws(() => apply(addTest(toImplementing('045-demo')), 'submit_review', {}, changed), /state amend/)
+})
+
 test('amend needs a name, a reason and the code of the shown diff', () => {
   const amended = { ...DOCS, 'plan.md': '# Plan, typo fixed\n' }
   const state = toImplementing('041-demo')

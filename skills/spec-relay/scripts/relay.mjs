@@ -169,7 +169,7 @@ function buildRoleOverride(flags) {
   if (maybeString(flags, 'harness')) override.harness = flags.harness
   if (Object.keys(roles).length > 0) override.roles = roles
   for (const [flag, limit] of [['max-review-rounds', 'maxReviewRounds'], ['max-task-minutes', 'maxTaskMinutes']]) {
-    if (maybeString(flags, flag)) override.limits = { ...override.limits, [limit]: Number(flags[flag]) }
+    if (maybeString(flags, flag) !== undefined) override.limits = { ...override.limits, [limit]: Number(flags[flag]) }
   }
   return override
 }
@@ -524,7 +524,7 @@ function cmdState(flags, positional) {
   if (sub === 'event') {
     allowFlags(flags, [
       'event', 'payload', 'verdict', 'note', 'reason', 'kind', 'check', 'text', 'by',
-      'decision', 'rationale', 'id', 'command', 'result', 'status', 'summary', 'files', 'path', 'url', 'tasks'
+      'decision', 'rationale', 'id', 'confirm', 'command', 'result', 'status', 'summary', 'files', 'path', 'url', 'tasks'
     ])
     const dir = positional[2]
     if (!dir) throw new RelayError('usage', 'state event needs a feature directory')
@@ -537,7 +537,7 @@ function cmdState(flags, positional) {
         throw new RelayError('invalid_payload', `--payload is not valid JSON: ${err.message}`)
       }
     } else {
-      for (const key of ['verdict', 'note', 'reason', 'kind', 'check', 'text', 'by', 'decision', 'rationale', 'id', 'command', 'result', 'status', 'summary', 'files', 'path', 'url']) {
+      for (const key of ['verdict', 'note', 'reason', 'kind', 'check', 'text', 'by', 'decision', 'rationale', 'id', 'confirm', 'command', 'result', 'status', 'summary', 'files', 'path', 'url']) {
         if (typeof flags[key] === 'string') payload[key] = flags[key]
       }
     }

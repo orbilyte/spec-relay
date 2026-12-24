@@ -391,6 +391,8 @@ test('the time limit per task comes from the preset, can be changed and is part 
     assert.match(res.stdout, /Time limit: 45 minutes per task/)
     res = runCli(['config', 'set', '--max-task-minutes', '0', '--json'], { cwd: home, env })
     assert.equal(res.json.error.code, 'config_invalid')
+    res = runCli(['config', 'set', '--max-task-minutes=', '--json'], { cwd: home, env })
+    assert.equal(res.json.error.code, 'config_invalid')
     // Other presets have no limit.
     assert.equal(runCli(['setup', '--preset', 'claude', '--json'], { cwd: home, env }).status, 0)
     assert.equal(route('implementer'), undefined)
@@ -443,7 +445,11 @@ test('state amend shows the diff to the approved files and changes nothing until
     assert.equal(run('amend', '--by', 'maintainer', '--reason', 'Round number').json.error.code, 'confirmation_required')
     assert.equal(run('amend', '--confirm', res.json.confirm).json.error.code, 'invalid_payload')
     assert.equal(fs.readFileSync(path.join(feature, 'state.json'), 'utf8'), before)
-    res = run('amend', '--by', 'maintainer', '--reason', 'Round number', '--confirm', res.json.confirm)
+    // Personal git settings cannot hide the change.
+    fs.writeFileSync(path.join(dir, 'attributes'), '*.md binary\n')
+    const config = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.attributesFile', GIT_CONFIG_VALUE_0: path.join(dir, 'attributes') }
+    assert.match(runCli(['state', 'amend', feature, '--json'], { cwd: dir, env: config }).json.diff, /\+Use 1000 bytes/)
+    res = run('event', '--event', 'amend_approval', '--by', 'maintainer', '--reason', 'Round number', '--confirm', res.json.confirm)
     assert.equal(res.status, 0, res.stderr)
     assert.equal(res.json.status.amendments[0].by, 'maintainer')
     assert.equal(run('evidence', '--kind', 'report', '--summary', 'x').status, 0)

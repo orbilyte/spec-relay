@@ -108,6 +108,11 @@ function lastReview(state) {
   return state.reviewRounds > 0 ? state.reviews.at(-1) : null
 }
 
+/** Used-up review rounds: a review that passed, for example before an amendment, does not count. */
+function failedReviews(state) {
+  return state.reviewRounds > 0 ? state.reviews.slice(-state.reviewRounds).filter((review) => review.verdict === 'needs_fix').length : 0
+}
+
 function record(state, event, extra = {}) {
   state.history.push({ at: extra.at, event: event.type, phase: state.phase, ...(extra.note ? { note: extra.note } : {}) })
 }
@@ -155,9 +160,12 @@ function changedFiles(recorded, documents) {
 function requireApprovedFiles(state, documents) {
   const changed = changedFiles(state.approvedFiles, documents)
   if (changed.length > 0) {
+    const way = APPROVAL_BOUND_PHASES.includes(activePhase(state))
+      ? 'get the change approved: "state amend" if scope, behavior and data model stay the same, otherwise "state request-changes"'
+      : 'run "state request-changes" and get a new approval'
     fail(
       'approval_required',
-      `Changed since the approval: ${changed.join(', ')}. Restore the approved content, or get the change approved: "state amend" if scope, behavior and data model stay the same, otherwise "state request-changes"`,
+      `Changed since the approval: ${changed.join(', ')}. Restore the approved content, or ${way}`,
       { changed }
     )
   }
@@ -542,7 +550,7 @@ export function transition(previousState, event, { now = new Date().toISOString(
         state.phase = 'validated'
         result.action = 'validated'
         result.next = 'open the pull request, record it and the report as evidence, then state finish; never merge'
-      } else if (round >= state.maxReviewRounds) {
+      } else if (failedReviews(state) >= state.maxReviewRounds) {
         state.phase = 'implementing'
         result.blocker = escalate(state, `No pass in review #${state.reviews.length}: ${note}`, now)
         result.action = 'escalated'
@@ -585,7 +593,7 @@ export function transition(previousState, event, { now = new Date().toISOString(
       if (remaining === 0) {
         state.phase = state.previousPhase || 'intake'
         // The review rounds were used up; the user's decision allows new ones.
-        if (state.phase === 'implementing' && state.reviewRounds >= state.maxReviewRounds) state.reviewRounds = 0
+        if (state.phase === 'implementing' && failedReviews(state) >= state.maxReviewRounds) state.reviewRounds = 0
         state.previousPhase = null
         result.resumed = true
         result.next = `blocker resolved; continue from ${state.phase}`
@@ -720,7 +728,8 @@ export function previewAmendment(featureDir, state, documents) {
       fs.writeFileSync(path.join(dir, 'approved', name), approvedText(featureDir, name, state.approvedFiles[name]))
       fs.writeFileSync(path.join(dir, 'current', name), approvalText(name, documents[name]))
     }
-    const { stdout } = spawnSync('git', ['diff', '--no-index', '--no-color', '--no-ext-diff', 'approved', 'current'], { cwd: dir, encoding: 'utf8' })
+    const { stdout } = spawnSync('git', ['diff', '--no-index', '--no-color', '--no-ext-diff', '--no-textconv', '--text', 'approved', 'current'], { cwd: dir, encoding: 'utf8' })
+    if (!stdout) fail('diff_failed', 'git could not show the diff, so there is nothing the user could confirm')
     return { changed, diff: stdout, confirm: amendmentCode(state, documents) }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
@@ -785,7 +794,7 @@ export function describeState(state) {
     `Open blockers: ${openBlockerCount(state)} | Assumptions: ${state.assumptions.length} | Evidence: ${state.evidence ? state.evidence.length : 0}`,
     `Verification evidence: ${hasVerificationEvidence(state) ? 'yes' : 'no'} | Report evidence: ${hasReportEvidence(state) ? 'yes' : 'no'}`
   ]
-  for (const amendment of state.amendments) {
+  for (const amendment of state.amendments.filter((entry) => state.approvedAt && entry.at >= state.approvedAt)) {
     lines.push(`  amended by ${amendment.by}: ${amendment.files.join(', ')} (${amendment.reason})`)
   }
   for (const blocker of state.blockers) {

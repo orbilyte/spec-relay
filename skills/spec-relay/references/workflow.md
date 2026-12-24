@@ -100,7 +100,7 @@ tasks off (`[ ]` to `[x]`) does not count as a change; everything else does, als
 new tasks, for example from `speckit-converge`. After a change, `start-implement`,
 `evidence`, `submit-review`, `review` and `finish` fail with `approval_required`
 and name the file. Then restore the approved content, use `state amend` for a small
-correction, or, for every other change:
+correction once the build has started, or, for every other change:
 
 1. `state request-changes --note "..."`, also in the middle of the build.
 2. Revise the spec or the plan and untick every task that has to be done again,
@@ -131,7 +131,7 @@ example a wrong path or an example value. If in doubt, use `state request-change
 node scripts/relay.mjs state amend specs/001-slug --by "<user>" --reason "Example value replaced" --confirm <code>
 ```
 
-Evidence and review rounds stay. The run goes back to `implementing`, because the
+Evidence and review rounds stay; only failed reviews count towards the limit. The run goes back to `implementing`, because the
 independent review has to cover the final files; tell the reviewer what was amended.
 
 ### Runs from an older version
@@ -250,6 +250,8 @@ In Orca, wait in the background for the worker or the limit:
 orca orchestration check --peek --wait --types worker_done,escalation --timeout-ms $((<minutes> * 60000))
 ```
 
+It does not take the message out of the inbox. After every wake-up run a normal
+`check` and compare the dispatch ID, so that an earlier task does not count for this one.
 If the limit comes first, stop the worker (`orca orchestration worker-stop --dispatch
 <id>`), commit what is there as work in progress, and give the task with this state
 to a stronger model, by default the coordinator's. Name it in the final report.
@@ -387,8 +389,8 @@ Tests: <numbered; name, input, exact expected result>. Do not weaken or leave ou
 Run: <commands>
 Report: files changed, commands with actual results, deviations, assumptions. No claim without evidence.
 When done, run this command in your shell. It is not a tool; ending without it counts as failure:
-orca orchestration send --from <your session ID> --type worker_done --task-id <task ID> --dispatch-id <dispatch ID> --outcome succeeded --subject '<status>' --body '<report>'
-The same command with your three IDs filled in is at the top of this chat. Copy it from there completely.
+orca orchestration send --from <your session ID> --type worker_done --task-id <task ID> --dispatch-id <dispatch ID> --outcome <succeeded, or failed if you could not finish> --subject '<status>' --body '<report>'
+The same command with your three IDs filled in is at the top of this chat. Copy it from there completely and adjust only outcome, subject and body.
 ```
 
 Orca assigns the IDs when the worker starts, so the brief itself cannot contain them.
