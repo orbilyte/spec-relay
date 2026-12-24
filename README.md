@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="docs/assets/relay.svg" alt="Spec Relay: a strong model plans, you approve the spec, a fresh session checks the plan, a fast model builds, a strong model reviews the tests and diff. Findings go back to the build, with at most two reviews." width="100%">
+  <img src="docs/assets/relay.svg" alt="Spec Relay: a strong model plans, a fresh session checks the plan, you approve once, a fast model builds, a strong model reviews the tests and diff. Findings go back to the build, with at most two reviews. The result is a pull request that you merge." width="100%">
 </p>
 
 # Spec Relay
 
-**An agent skill that splits a feature between models: a strong one plans, a fast one builds, a strong one reviews. Nothing counts as done without evidence.**
+**An agent skill that splits a feature between models: a strong one plans, a fast one builds, a strong one reviews. You approve once and get a pull request. Nothing counts as done without evidence.**
 
 [![verify](https://github.com/orbilyte/spec-relay/actions/workflows/verify.yml/badge.svg)](https://github.com/orbilyte/spec-relay/actions/workflows/verify.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -29,18 +29,26 @@ Spec Relay gives each model the part it is good at and keeps the progress in fil
 | Step | Who | What has to be true to move on |
 |---|---|---|
 | **1. Ask** | fast model | Your answers on scope, behavior and exceptions are in the spec. |
-| **2. Plan** | strong model | No blocker is open and **you approved the spec**. |
+| **2. Plan** | strong model | Spec, plan and tasks are written. No blocker is open. |
 | **3. Check** | fresh Claude Sonnet 5.6 session | It confirmed that the building model can do every task as written. |
-| **4. Build** | fast model | At least one test, command, file or diff is recorded as evidence. |
-| **5. Review** | strong model | It read the actual diff and answered `PASS`. Findings go back to step 4. If the second review also fails, the run stops and you get the findings. |
-| **6. Finish** | command line tool | All tasks are checked, verification is recorded, the review passed, the report is written, no blocker is open. |
+| **4. Approve** | **you** | You approved spec and plan together. This is the only approval. |
+| **5. Build** | fast model | At least one test, command, file or diff is recorded as evidence. |
+| **6. Review** | strong model | It read the actual diff and answered `PASS`. Findings go back to step 5. If the second review also fails, the run stops and you get the findings. |
+| **7. Pull request** | fast model | The pull request is open and its link is recorded. **Merging is up to you.** |
+| **8. Finish** | command line tool | All tasks are checked, verification is recorded, the review passed, the report and the pull request are recorded, the approved files are unchanged, no blocker is open. |
+
+**What do you approve?** A short summary: the goal, what gets built and what does not, the tasks with the model for each, the check results, assumptions and risks. After that the agent works without asking. It only comes back for an open product decision, missing access, something it has to wait for, or two failed reviews.
+
+**What if the plan changes afterwards?** Your approval holds for exactly the spec, plan and tasks you saw. If one of them changes, every further step is refused until the check is repeated and you approve again. Ticking off tasks is fine. If you want a change, just say so, even during the build.
+
+**No GitHub?** A merge request on another host counts too. If the project has no remote at all, the agent has to record the reason instead of the link, and the report names it.
 
 **Why a fresh session?** Whoever wrote a spec overlooks what only the chat explains. So a separate read-only session, which knows nothing about the chat, looks for gaps:
 
-- **Plan and tasks: always,** before the build. The build cannot start without this check.
-- **The spec: only if it is large or risky,** for example with a new data model, permissions or deleting files. This happens before you approve it.
+- **Plan and tasks: always,** before you are asked. Without this check the approval is refused.
+- **The spec: only if it is large or risky,** for example with a new data model, permissions or deleting files. This happens before the plan is written.
 
-Clear gaps are fixed, open questions come to you. After large changes the check runs once more. If it fails again, you decide. Without the `claude` command, a fresh read-only subagent of your own tool does the check.
+Clear gaps are fixed, open questions come to you. After changes the check runs again. If it fails twice, you decide. Without the `claude` command, a fresh read-only subagent of your own tool does the check.
 
 Progress lives in `specs/<feature>/state.json`, so a new session picks up where the last one stopped. The [workflow reference](skills/spec-relay/references/workflow.md) has every phase and command.
 
@@ -88,18 +96,25 @@ $ relay state block specs/001-csv-export --kind product --reason "All rows or on
 Phase: blocked (paused from spec_draft)
   [open] B1 product: All rows or only filtered ones?
 
-$ relay state approve specs/001-csv-export --by user
-Error [blocked]: Resolve all open blockers (with decision and rationale) before approving the spec
+$ relay state plan-ready specs/001-csv-export
+Error [blocked]: Resolve all open blockers (with decision and rationale) before finishing the plan
 ```
 
-You answer "only the filtered ones", then approve the spec. The agent writes the plan and tries to build without the plan check:
+You answer "only the filtered ones". The agent writes the plan and tries to get it approved without the plan check:
+
+```console
+$ relay state approve specs/001-csv-export --by user
+Error [check_required]: The plan check is due before the approval: run it with fresh context and record it with "state evidence --kind review --check plan --status pass|fail|deviation --summary ..."
+```
+
+After the check, you approve spec and plan. If the agent then changes the plan, it cannot build:
 
 ```console
 $ relay state start-implement specs/001-csv-export
-Error [check_required]: Implementation needs the plan check first: run it with fresh context and record it with "state evidence --kind review --check plan --status pass|fail|deviation --summary ..."
+Error [approval_required]: Changed since the approval: plan.md. Restore the approved content, or run "state request-changes" and get a new approval
 ```
 
-After the check, the build starts. If the agent tries to hand over without proof, it is refused:
+With the approved plan, the build starts. If the agent tries to hand over without proof, it is refused:
 
 ```console
 $ relay state submit-review specs/001-csv-export
@@ -111,10 +126,12 @@ You can check what is still missing at any time:
 ```console
 $ relay state dod specs/001-csv-export
 Definition of Done: incomplete
+  [x] approval_current: approved by user
   [ ] tasks_complete: 1/2 tasks checked, 1 open
   [ ] verification_evidence: needs at least one test/command evidence entry with status pass or deviation
   [ ] independent_review: no review recorded
   [ ] report_recorded: needs evidence kind "report" with the final report summary
+  [ ] pull_request: needs evidence kind "pull-request" with the link, or status deviation with the reason why there is none
   [x] no_open_blockers: 0 open blocker(s)
 ```
 
@@ -158,14 +175,14 @@ relay config set --scope project --preset qwen4-local --implementer-model ollama
 ## Limits
 
 - The gates check what is recorded, not whether it is true. The agent records your approval, the checks and the test results itself. The independent review is there to catch false entries, but read the diff before you merge.
-- The gates are not a sandbox. An agent that ignores its instructions can still edit files.
+- The gates are not a sandbox. An agent that ignores its instructions can still edit files or merge. The rule never to merge is an instruction, not a lock.
 - Model names change. The presets were checked on 2026-12-16, `qwen4-local` on 2026-12-24.
 - Small fixes do not need this. The steps pay off for features you would write a spec for.
 
 ## Security
 
 - Spec Relay stores no API keys and calls no model itself. Your tool does that with its own login.
-- After you approve the spec, the agent works on its own, with the permissions you gave your tool. Use a branch and keep those permissions tight.
+- After your approval, the agent works on its own, with the permissions you gave your tool. It also pushes its branch and opens the pull request. Keep those permissions tight and protect your main branch.
 - The Orca panel runs code and needs your approval in Orca. Nothing here approves it for you.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).

@@ -26,8 +26,11 @@ const NOW = '2026-12-16T00:00:00.000Z'
 const TASKS_DONE = '- [x] T001 Build\n- [x] T002 Test\n'
 const TASKS_OPEN = '- [x] T001 Build\n- [ ] T002 Test\n'
 
-function apply(state, type, payload) {
-  return transition(state, { type, ...(payload ? { payload } : {}) }, { now: NOW })
+const DOCS = { 'spec.md': '# Spec\n', 'plan.md': '# Plan\n', 'tasks.md': TASKS_DONE }
+const PULL_REQUEST = 'https://github.com/acme/shop/pull/7'
+
+function apply(state, type, payload, documents = DOCS) {
+  return transition(state, { type, ...(payload ? { payload } : {}) }, { now: NOW, documents })
 }
 
 function expectCode(fn, code) {
@@ -49,17 +52,30 @@ function addReport(state) {
   return apply(state, 'add_evidence', { kind: 'report', summary: 'Final report: result, evidence, assumptions, open points, review PASS' }).state
 }
 
-function addCheck(state, check, status = 'pass', summary = 'no findings') {
-  return apply(state, 'add_evidence', { kind: 'review', check, status, summary }).state
+function addPullRequest(state) {
+  return apply(state, 'add_evidence', { kind: 'pull-request', summary: 'opened', url: PULL_REQUEST }).state
 }
 
-function toImplementing(feature = '001-demo') {
-  let state = createState(feature, { now: NOW })
-  state = apply(state, 'spec_draft').state
-  state = apply(state, 'approve_spec', { by: 'user' }).state
-  state = apply(state, 'plan_ready').state
-  state = addCheck(state, 'plan')
-  return apply(state, 'start_implementation').state
+function addCheck(state, check, status = 'pass', summary = 'no findings', documents = DOCS) {
+  return apply(state, 'add_evidence', { kind: 'review', check, status, summary }, documents).state
+}
+
+function toPlanned(feature = '001-demo') {
+  const state = apply(createState(feature, { now: NOW }), 'spec_draft').state
+  return apply(state, 'plan_ready').state
+}
+
+function toApproved(feature) {
+  return apply(addCheck(toPlanned(feature), 'plan'), 'approve_spec', { by: 'user' }).state
+}
+
+function toImplementing(feature) {
+  return apply(toApproved(feature), 'start_implementation').state
+}
+
+function toValidated(feature) {
+  const state = apply(addTest(toImplementing(feature)), 'submit_review').state
+  return apply(state, 'review_result', { verdict: 'pass' }).state
 }
 
 test('happy path requires explicit approval, evidence, independent review and DoD finish', () => {
@@ -72,15 +88,19 @@ test('happy path requires explicit approval, evidence, independent review and Do
 
   state = apply(state, 'spec_draft').state
   expectCode(() => apply(state, 'start_implementation'), 'approval_required')
-
-  const approved = apply(state, 'approve_spec', { by: 'user' })
-  state = approved.state
-  assert.equal(state.phase, 'spec_approved')
-  assert.equal(state.approvedBy, 'user')
-  assert.equal(state.approvedAt, NOW)
+  // The user approves spec and plan together, so there is nothing to approve yet.
+  expectCode(() => apply(state, 'approve_spec', { by: 'user' }), 'invalid_transition')
 
   state = apply(state, 'plan_ready').state
+  expectCode(() => apply(state, 'approve_spec', { by: 'user' }), 'check_required')
   state = addCheck(state, 'plan')
+  expectCode(() => apply(state, 'start_implementation'), 'approval_required')
+  state = apply(state, 'approve_spec', { by: 'user' }).state
+  assert.equal(state.phase, 'planned')
+  assert.equal(state.approvedBy, 'user')
+  assert.equal(state.approvedAt, NOW)
+  assert.deepEqual(Object.keys(state.approvedFiles), ['spec.md', 'plan.md', 'tasks.md'])
+
   state = apply(state, 'start_implementation').state
   expectCode(() => apply(state, 'submit_review'), 'evidence_required')
 
@@ -94,12 +114,12 @@ test('happy path requires explicit approval, evidence, independent review and Do
   assert.equal(state.reviews.length, 1)
 
   // validated is not done: finish requires the complete Definition of Done.
-  expectCode(() => apply(state, 'finish', { tasksMarkdown: TASKS_DONE }), 'dod_incomplete')
-  state = addReport(state)
-  const dod = evaluateDefinitionOfDone(state, { tasksMarkdown: TASKS_DONE })
+  expectCode(() => apply(state, 'finish'), 'dod_incomplete')
+  state = addPullRequest(addReport(state))
+  const dod = evaluateDefinitionOfDone(state, { documents: DOCS })
   assert.equal(dod.ok, true)
-  assert.equal(dod.checks.length, 5)
-  const finished = apply(state, 'finish', { tasksMarkdown: TASKS_DONE })
+  assert.equal(dod.checks.length, 7)
+  const finished = apply(state, 'finish')
   state = finished.state
   assert.equal(state.phase, 'done')
   assert.equal(finished.result.action, 'done')
@@ -114,8 +134,6 @@ test('spec change requests keep the draft in review and can repeat', () => {
   assert.equal(state.specRevisions, 1)
   state = apply(state, 'request_changes', { note: 'add edge cases' }).state
   assert.equal(state.specRevisions, 2)
-  state = apply(state, 'approve_spec').state
-  assert.equal(state.phase, 'spec_approved')
 })
 
 test('needs-fix review requires findings and loops back; second needs-fix escalates', () => {
@@ -151,12 +169,7 @@ test('first needs-fix then pass finishes in two review rounds', () => {
 })
 
 test('review verdict is validated, max rounds configurable, pass needs verification evidence', () => {
-  let state = createState('002-demo', { maxReviewRounds: 1, now: NOW })
-  state = apply(state, 'spec_draft').state
-  state = apply(state, 'approve_spec').state
-  state = apply(state, 'plan_ready').state
-  state = addCheck(state, 'plan')
-  state = apply(state, 'start_implementation').state
+  let state = { ...toImplementing('002-demo'), maxReviewRounds: 1 }
   expectCode(() => apply(state, 'submit_review'), 'evidence_required')
   // File/diff evidence allows submitting, but a pass still needs executed verification evidence.
   state = apply(state, 'add_evidence', { kind: 'file', summary: 'src/app.ts implements feature', files: ['src/app.ts'] }).state
@@ -229,13 +242,12 @@ test('blockers: product/access/dependency pause, need decision and rationale, mi
   assert.match(markdown, /\| B1 \| product \| resolved \| Should export be PDF or CSV\? \| CSV only \|/)
   assert.match(markdown, /Use Node test runner/)
 
-  state = apply(state, 'approve_spec').state
   const planBlocker = apply(state, 'block', { kind: 'access', reason: 'API key missing' }).state
   assert.equal(planBlocker.phase, 'blocked')
-  assert.equal(planBlocker.previousPhase, 'spec_approved')
+  assert.equal(planBlocker.previousPhase, 'spec_draft')
   expectCode(() => apply(planBlocker, 'plan_ready'), 'blocked')
   const resumed = apply(planBlocker, 'resolve_blocker', { id: 'B2', decision: 'Key in CI', rationale: 'Ops added secret and access was verified' }).state
-  assert.equal(resumed.phase, 'spec_approved')
+  assert.equal(resumed.phase, 'spec_draft')
   expectCode(() => apply(resumed, 'block', { kind: 'nonsense', reason: 'x' }), 'invalid_payload')
   expectCode(() => apply(resumed, 'block', { kind: 'product', reason: '' }), 'invalid_payload')
 })
@@ -260,35 +272,30 @@ test('multiple open blockers need explicit ids; resolving them one by one resume
 })
 
 test('blocker gate blocks implementation until every blocker is resolved', () => {
-  let state = createState('006-demo', { now: NOW })
-  state = apply(state, 'spec_draft').state
-  state = apply(state, 'approve_spec').state
-  state = apply(state, 'plan_ready').state
+  let state = toApproved('006-demo')
   state = apply(state, 'block', { kind: 'dependency', reason: 'Upstream API not ready' }).state
   expectCode(() => apply(state, 'start_implementation'), 'blocked')
   state = apply(state, 'resolve_blocker', { decision: 'Use mock behind flag', rationale: 'Upstream confirmed 2-week delay; flag is reversible' }).state
   assert.equal(state.phase, 'planned')
-  state = addCheck(state, 'plan')
   state = apply(state, 'start_implementation').state
   assert.equal(state.phase, 'implementing')
 })
 
-test('implementation needs a plan check; a failed check must be repeated and a second fail goes to the user', () => {
+test('approval needs a plan check; a failed check must be repeated and a second fail goes to the user', () => {
   let state = createState('010-demo', { now: NOW })
   state = apply(state, 'spec_draft').state
   expectCode(() => addCheck(state, 'plan'), 'invalid_transition')
-  state = apply(state, 'approve_spec').state
   state = apply(state, 'plan_ready').state
-  expectCode(() => apply(state, 'start_implementation'), 'check_required')
+  expectCode(() => apply(state, 'approve_spec'), 'check_required')
   // An ordinary review entry is not the plan check.
   state = apply(state, 'add_evidence', { kind: 'review', summary: 'looked at it' }).state
-  expectCode(() => apply(state, 'start_implementation'), 'check_required')
+  expectCode(() => apply(state, 'approve_spec'), 'check_required')
 
   const failed = addCheck(state, 'plan', 'fail', 'T002 needs a design decision')
   assert.equal(failed.phase, 'planned')
-  expectCode(() => apply(failed, 'start_implementation'), 'check_required')
+  expectCode(() => apply(failed, 'approve_spec'), 'check_required')
   for (const status of ['pass', 'deviation']) {
-    assert.equal(apply(addCheck(failed, 'plan', status), 'start_implementation').state.phase, 'implementing')
+    assert.ok(apply(addCheck(failed, 'plan', status), 'approve_spec').state.approvedAt)
   }
 
   state = addCheck(failed, 'plan', 'fail', 'T002 still open')
@@ -296,26 +303,179 @@ test('implementation needs a plan check; a failed check must be repeated and a s
   assert.equal(state.previousPhase, 'planned')
   assert.equal(state.blockers[0].kind, 'product')
   assert.match(state.blockers[0].reason, /T002 still open/)
-  expectCode(() => apply(state, 'start_implementation'), 'blocked')
-  state = apply(state, 'resolve_blocker', { decision: 'Start anyway', rationale: 'User accepts T002 as is' }).state
+  expectCode(() => apply(state, 'approve_spec'), 'blocked')
+  state = apply(state, 'resolve_blocker', { decision: 'Split T002', rationale: 'User decided' }).state
   expectCode(() => addCheck(state, 'plan'), 'check_limit')
-  assert.equal(apply(state, 'start_implementation').state.phase, 'implementing')
+  // Carrying out the decision changes the plan; that needs the approval, not a third check.
+  const decided = { ...DOCS, 'plan.md': '# Plan with T002 split\n' }
+  state = apply(state, 'approve_spec', {}, decided).state
+  assert.equal(apply(state, 'start_implementation', {}, decided).state.phase, 'implementing')
 })
 
-test('the spec check is optional, but a failed one stops the approval', () => {
+test('the spec check is optional, but a failed or outdated one stops the plan', () => {
   let state = createState('011-demo', { now: NOW })
   expectCode(() => addCheck(state, 'spec'), 'invalid_transition')
   state = apply(state, 'spec_draft').state
-  assert.equal(apply(state, 'approve_spec').state.phase, 'spec_approved')
+  assert.equal(apply(state, 'plan_ready').state.phase, 'planned')
   state = addCheck(state, 'spec', 'fail', 'FR-002 contradicts FR-004')
-  expectCode(() => apply(state, 'approve_spec'), 'check_required')
+  expectCode(() => apply(state, 'plan_ready'), 'check_required')
   state = addCheck(state, 'spec', 'deviation', 'wording fixed')
-  state = apply(state, 'approve_spec').state
+  expectCode(() => apply(state, 'plan_ready', {}, { ...DOCS, 'spec.md': '# Other spec\n' }), 'check_required')
   state = apply(state, 'plan_ready').state
   // The spec check neither replaces nor uses up the plan check.
-  expectCode(() => apply(state, 'start_implementation'), 'check_required')
+  expectCode(() => apply(state, 'approve_spec'), 'check_required')
   state = addCheck(state, 'plan')
   assert.match(describeState(state), /\[review:plan\/pass\]/)
+})
+
+test('the plan is only ready with spec, plan and at least one task on disk', () => {
+  const state = apply(createState('016-demo', { now: NOW }), 'spec_draft').state
+  for (const missing of [{ 'spec.md': null }, { 'plan.md': ' \n' }, { 'tasks.md': null }, { 'tasks.md': '# Tasks\n' }]) {
+    expectCode(() => apply(state, 'plan_ready', {}, { ...DOCS, ...missing }), 'files_missing')
+  }
+})
+
+test('the approval holds for exactly the approved files; ticking a task is not a change', () => {
+  const documents = { ...DOCS, 'tasks.md': '- [ ] T001 Build\n- [ ] T002 Test\n' }
+  let state = toPlanned('017-demo')
+  state = addCheck(state, 'plan', 'pass', 'no findings', documents)
+  // Changed after the check: the check is due again.
+  expectCode(() => apply(state, 'approve_spec', {}, { ...documents, 'plan.md': '# New plan\n' }), 'check_required')
+  const approved = apply(state, 'approve_spec', {}, documents).state
+
+  for (const file of ['spec.md', 'plan.md', 'tasks.md']) {
+    const changed = { ...documents, [file]: `${documents[file]}- [ ] T003 More\n` }
+    expectCode(() => apply(approved, 'start_implementation', {}, changed), 'approval_required')
+    assert.throws(() => apply(approved, 'start_implementation', {}, changed), new RegExp(file))
+    // Check and approval are due again, then the build may start.
+    expectCode(() => apply(approved, 'approve_spec', {}, changed), 'check_required')
+    const again = apply(addCheck(approved, 'plan', 'pass', 'no findings', changed), 'approve_spec', {}, changed).state
+    assert.equal(apply(again, 'start_implementation', {}, changed).state.phase, 'implementing')
+  }
+  expectCode(() => apply(approved, 'start_implementation', {}, { ...documents, 'plan.md': null }), 'approval_required')
+
+  // A check that fails after the approval still stops the start.
+  expectCode(() => apply(addCheck(approved, 'plan', 'fail', 'late finding', documents), 'start_implementation', {}, documents), 'check_required')
+
+  // Ticked with either letter, and unticked again.
+  state = apply(approved, 'start_implementation', {}, { ...documents, 'tasks.md': '- [x] T001 Build\n- [X] T002 Test\n' }).state
+  assert.equal(apply(addTest(state), 'submit_review', {}, documents).state.phase, 'reviewing')
+  // Other line endings, for example after a checkout on Windows, are the same content.
+  const windows = Object.fromEntries(Object.entries(documents).map(([name, text]) => [name, text.replaceAll('\n', '\r\n')]))
+  assert.equal(apply(approved, 'start_implementation', {}, windows).state.phase, 'implementing')
+})
+
+test('only failed runs use up a check, so a late correction can be checked again', () => {
+  const edited = { ...DOCS, 'plan.md': '# Plan, corrected\n' }
+  let state = addCheck(toPlanned('022-demo'), 'plan', 'fail', 'gap')
+  state = addCheck(state, 'plan', 'deviation', 'gap closed')
+  expectCode(() => apply(state, 'approve_spec', {}, edited), 'check_required')
+  assert.ok(apply(addCheck(state, 'plan', 'pass', 'ok', edited), 'approve_spec', {}, edited).state.approvedAt)
+  assert.equal(addCheck(state, 'plan', 'fail', 'new gap', edited).phase, 'blocked')
+})
+
+test('a spec corrected after its check needs that check again before the approval', () => {
+  const edited = { ...DOCS, 'spec.md': '# Spec, corrected\n' }
+  let state = apply(createState('023-demo', { now: NOW }), 'spec_draft').state
+  state = apply(addCheck(state, 'spec'), 'plan_ready').state
+  state = addCheck(state, 'plan', 'deviation', 'contradiction fixed', edited)
+  expectCode(() => apply(state, 'approve_spec', {}, edited), 'check_required')
+  state = addCheck(state, 'spec', 'pass', 'ok', edited)
+  assert.ok(apply(state, 'approve_spec', {}, edited).state.approvedAt)
+})
+
+test('code that has to change after the review goes back to the build and needs a new review, not a new approval', () => {
+  const validated = addPullRequest(addReport(toValidated('024-demo')))
+  let state = apply(validated, 'start_implementation', { note: 'CI fails on Node 20' }).state
+  assert.equal(state.phase, 'implementing')
+  assert.equal(state.approvedAt, NOW)
+  assert.equal(evaluateDefinitionOfDone(state, { documents: DOCS }).checks.find((c) => c.id === 'independent_review').ok, false)
+  state = apply(state, 'submit_review').state
+  // Two rounds again: one finding does not escalate.
+  state = apply(state, 'review_result', { verdict: 'needs_fix', note: 'src/a.ts:3' }).state
+  assert.equal(state.phase, 'implementing')
+  state = apply(apply(state, 'submit_review').state, 'review_result', { verdict: 'pass' }).state
+  assert.equal(apply(state, 'finish').state.phase, 'done')
+  expectCode(() => apply(validated, 'start_implementation', {}, { ...DOCS, 'plan.md': '# Other\n' }), 'approval_required')
+  assert.equal(apply(legacy(validated, 'validated'), 'start_implementation').state.phase, 'implementing')
+})
+
+test('every later step refuses a plan that changed after the approval', () => {
+  const changed = { ...DOCS, 'plan.md': '# Other plan\n' }
+  const evidence = { kind: 'report', summary: 'x' }
+  const implementing = addTest(toImplementing('018-demo'))
+  const reviewing = apply(implementing, 'submit_review').state
+  const validated = apply(reviewing, 'review_result', { verdict: 'pass' }).state
+  const blocked = apply(implementing, 'block', { kind: 'product', reason: 'Late question' }).state
+  for (const [state, type, payload] of [
+    [implementing, 'add_evidence', evidence],
+    [implementing, 'submit_review'],
+    [reviewing, 'review_result', { verdict: 'pass' }],
+    [validated, 'add_evidence', { kind: 'pull-request', summary: 'x', url: PULL_REQUEST }],
+    [addPullRequest(addReport(validated)), 'finish'],
+    [blocked, 'add_evidence', evidence]
+  ]) {
+    expectCode(() => apply(state, type, payload, changed), 'approval_required')
+    apply(state, type, payload)
+  }
+  // Questions stay possible, otherwise the user could not decide about the change.
+  assert.equal(apply(implementing, 'block', { kind: 'product', reason: 'New plan?' }, changed).state.phase, 'blocked')
+  const dod = evaluateDefinitionOfDone(validated, { documents: changed })
+  assert.equal(dod.checks.find((c) => c.id === 'approval_current').ok, false)
+})
+
+test('a requested change goes back to the spec: checks, approval, tests and review are due again', () => {
+  const changed = { ...DOCS, 'spec.md': '# Spec v2\n' }
+  for (const from of [toApproved('019-demo'), toImplementing('019-demo'), addPullRequest(addReport(toValidated('019-demo')))]) {
+    let state = apply(from, 'request_changes', { note: 'also as PDF' }, changed).state
+    assert.equal(state.phase, 'spec_draft')
+    assert.equal(state.approvedAt, null)
+    assert.equal(state.reviewRounds, 0)
+    state = apply(state, 'plan_ready', {}, changed).state
+    expectCode(() => apply(state, 'approve_spec', {}, changed), 'check_required')
+    // The limit of two runs counts per requested change.
+    state = addCheck(state, 'plan', 'fail', 'gap', changed)
+    state = addCheck(state, 'plan', 'pass', 'fixed', changed)
+    expectCode(() => apply(state, 'start_implementation', {}, changed), 'approval_required')
+    state = apply(state, 'approve_spec', {}, changed).state
+    state = apply(state, 'start_implementation', {}, changed).state
+    // Results for the old plan prove nothing about the new one, but stay in the log.
+    expectCode(() => apply(state, 'submit_review', {}, changed), 'evidence_required')
+    assert.equal(hasReportEvidence(state), false)
+    const open = evaluateDefinitionOfDone(state, { documents: changed }).checks.filter((c) => !c.ok).map((c) => c.id)
+    assert.deepEqual(open, ['verification_evidence', 'independent_review', 'report_recorded', 'pull_request'])
+    assert.ok(state.evidence.length >= from.evidence.length)
+  }
+})
+
+test('a spec check is due again when a requested change touches the spec', () => {
+  let state = apply(createState('020-demo', { now: NOW }), 'spec_draft').state
+  state = apply(addCheck(state, 'spec'), 'plan_ready').state
+  state = apply(state, 'request_changes', { note: 'x' }).state
+  assert.equal(apply(state, 'plan_ready', {}, { ...DOCS, 'plan.md': '# Plan v2\n' }).state.phase, 'planned')
+  expectCode(() => apply(state, 'plan_ready', {}, { ...DOCS, 'spec.md': '# Spec v2\n' }), 'check_required')
+})
+
+test('finish needs the pull request or a deviation with a reason', () => {
+  const state = addReport(toValidated('021-demo'))
+  expectCode(() => apply(state, 'finish'), 'dod_incomplete')
+  assert.throws(() => apply(state, 'finish'), /pull_request/)
+  for (const payload of [
+    { summary: 'opened' },
+    { summary: 'opened', url: 'not a link' },
+    { summary: 'opened', url: 'file:///tmp/pr' },
+    { summary: 'opened', status: 'pass' },
+    { summary: '', status: 'deviation' },
+    { summary: 'no remote', status: 'deviation', url: PULL_REQUEST }
+  ]) {
+    expectCode(() => apply(state, 'add_evidence', { kind: 'pull-request', ...payload }), 'invalid_payload')
+  }
+  // It is the last step: not before the review passed.
+  expectCode(() => addPullRequest(toImplementing('021-demo')), 'invalid_transition')
+  assert.match(describeState(addPullRequest(state)), new RegExp(PULL_REQUEST))
+  assert.equal(apply(addPullRequest(state), 'finish').state.phase, 'done')
+  const without = apply(state, 'add_evidence', { kind: 'pull-request', status: 'deviation', summary: 'The project has no remote' }).state
+  assert.equal(apply(without, 'finish').state.phase, 'done')
 })
 
 test('check evidence needs kind review, a known check and a status', () => {
@@ -339,25 +499,43 @@ test('a check result can be recorded while its questions are open blockers', () 
   state = addCheck(state, 'spec', 'fail', 'FR-001 contradicts SC-001')
   assert.equal(state.phase, 'blocked')
   state = apply(state, 'resolve_blocker', { decision: '30', rationale: 'User decided' }).state
-  expectCode(() => apply(state, 'approve_spec'), 'check_required')
+  expectCode(() => apply(state, 'plan_ready'), 'check_required')
   state = apply(state, 'block', { kind: 'product', reason: 'Late question' }).state
   state = addCheck(state, 'spec', 'fail', 'FR-002 still open')
   assert.equal(openBlockerCount(state), 2)
   assert.equal(state.previousPhase, 'spec_draft')
 })
 
-test('state files written before the plan check keep working', () => {
-  // Already implementing without a check: continues to done.
-  let state = toImplementing('013-demo')
-  state.evidence = []
-  state = addTest(state)
-  state = apply(state, 'submit_review').state
-  state = addReport(apply(state, 'review_result', { verdict: 'pass' }).state)
-  assert.equal(apply(state, 'finish', { tasksMarkdown: TASKS_DONE }).state.phase, 'done')
-  // Paused during implementation: resumes there.
-  const paused = { ...toImplementing('014-demo'), evidence: [] }
-  const blocked = apply(paused, 'block', { kind: 'product', reason: 'Late question' }).state
+/** What the CLI wrote before the approval covered the plan: no file hashes and no evidence mark. */
+function legacy(state, phase) {
+  const { approvedFiles, evidenceFrom, ...old } = structuredClone(state)
+  for (const entry of old.evidence) delete entry.content
+  return { ...old, phase, approvedAt: NOW, approvedBy: 'user' }
+}
+
+test('older state files: a running build continues, a build that has not started needs the new approval', () => {
+  const changed = { ...DOCS, 'plan.md': '# Edited during the build\n' }
+  // Already building, even without a plan check: goes on, but finishes with a pull request.
+  let state = { ...legacy(toImplementing('013-demo'), 'implementing'), evidence: [] }
+  state = apply(addTest(state), 'submit_review', {}, changed).state
+  state = addReport(apply(state, 'review_result', { verdict: 'pass' }, changed).state)
+  expectCode(() => apply(state, 'finish'), 'dod_incomplete')
+  assert.equal(apply(addPullRequest(state), 'finish').state.phase, 'done')
+  // Paused during the build: resumes there.
+  const blocked = apply(legacy(toImplementing('014-demo'), 'implementing'), 'block', { kind: 'product', reason: 'Late question' }).state
   assert.equal(apply(blocked, 'resolve_blocker', { decision: 'x', rationale: 'y' }).state.phase, 'implementing')
+
+  // Spec approved, no plan yet: that approval did not cover the plan.
+  state = apply(legacy(createState('014-demo', { now: NOW }), 'spec_approved'), 'plan_ready').state
+  expectCode(() => apply(state, 'start_implementation'), 'approval_required')
+  state = apply(addCheck(state, 'plan'), 'approve_spec').state
+  assert.equal(apply(state, 'start_implementation').state.phase, 'implementing')
+  // Plan already checked: the check counts, only the approval is due.
+  state = legacy(addCheck(toPlanned('014-demo'), 'plan'), 'planned')
+  expectCode(() => apply(state, 'start_implementation'), 'approval_required')
+  assert.equal(apply(apply(state, 'approve_spec').state, 'start_implementation').state.phase, 'implementing')
+  // Finished stays finished.
+  expectCode(() => apply(legacy(state, 'done'), 'request_changes'), 'invalid_transition')
 })
 
 test('escalate stops any active phase and unknown events are rejected', () => {
@@ -372,7 +550,7 @@ test('escalate stops any active phase and unknown events are rejected', () => {
 
 test('Definition of Done evaluation reports every missing item', () => {
   let state = toImplementing('008-demo')
-  let dod = evaluateDefinitionOfDone(state, { tasksMarkdown: TASKS_OPEN })
+  let dod = evaluateDefinitionOfDone(state, { documents: { ...DOCS, 'tasks.md': TASKS_OPEN } })
   assert.equal(dod.ok, false)
   assert.equal(dod.checks.find((c) => c.id === 'tasks_complete').ok, false)
   assert.equal(dod.checks.find((c) => c.id === 'verification_evidence').ok, false)
@@ -385,13 +563,13 @@ test('Definition of Done evaluation reports every missing item', () => {
   state = addTest(state)
   state = apply(state, 'submit_review').state
   state = apply(state, 'review_result', { verdict: 'pass' }).state
-  state = addReport(state)
-  dod = evaluateDefinitionOfDone(state, { tasksMarkdown: TASKS_DONE })
+  state = addPullRequest(addReport(state))
+  dod = evaluateDefinitionOfDone(state, { documents: DOCS })
   assert.equal(dod.ok, true)
   assert.equal(hasReportEvidence(state), true)
-  assert.equal(evaluateDefinitionOfDone(state, { tasksMarkdown: TASKS_OPEN }).checks.find((c) => c.id === 'tasks_complete').ok, false)
-  expectCode(() => apply(state, 'finish', { tasksMarkdown: TASKS_OPEN }), 'dod_incomplete')
-  const finished = apply(state, 'finish', { tasksMarkdown: TASKS_DONE })
+  assert.equal(evaluateDefinitionOfDone(state, { documents: { ...DOCS, 'tasks.md': TASKS_OPEN } }).checks.find((c) => c.id === 'tasks_complete').ok, false)
+  expectCode(() => apply(state, 'finish', {}, { ...DOCS, 'tasks.md': TASKS_OPEN }), 'dod_incomplete')
+  const finished = apply(state, 'finish')
   assert.equal(finished.state.phase, 'done')
   assert.equal(finished.result.dod.ok, true)
 })
@@ -421,15 +599,15 @@ test('state file save/load round-trip writes state.json and blockers.md and resu
     assert.equal(resumed.evidence[1].summary, 'first tests')
     resumed = apply(resumed, 'submit_review').state
     resumed = apply(resumed, 'review_result', { verdict: 'pass' }).state
-    resumed = addReport(resumed)
-    resumed = apply(resumed, 'finish', { tasksMarkdown: TASKS_DONE }).state
+    resumed = addPullRequest(addReport(resumed))
+    resumed = apply(resumed, 'finish').state
     assert.equal(resumed.phase, 'done')
     saveState(dir, resumed)
     assert.equal(loadState(dir).phase, 'done')
     const status = stateStatus(resumed)
     assert.equal(status.phase, 'done')
     assert.equal(status.openBlockers, 0)
-    assert.equal(status.evidenceCount, 3)
+    assert.equal(status.evidenceCount, 4)
     assert.match(describeState(resumed), /Phase: done/)
     assert.match(fs.readFileSync(blockersPath(dir), 'utf8'), /Keep it simple/)
     assert.throws(() => loadState(path.join(dir, 'missing')), (err) => err instanceof RelayError && err.code === 'state_missing')

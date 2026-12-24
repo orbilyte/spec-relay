@@ -1,5 +1,5 @@
 ---
-description: Spec Relay planner: turns an approved spec into plan decisions and risks. Read-only; reports back to the coordinator.
+description: Spec Relay planner: turns a spec into plan decisions and risks. Read-only; reports back to the coordinator.
 mode: subagent
 model: openrouter/moonshotai/kimi-k3.1-pro#high
 permissions:

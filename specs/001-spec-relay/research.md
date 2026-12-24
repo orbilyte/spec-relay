@@ -116,6 +116,10 @@ Date: 2026-12-16. Facts verified against the local toolchain rather than guessed
   requires findings note. New `finish` event evaluates the DoD (tasks.md all
   checked, verification evidence, last review pass, report evidence, no open
   blockers) and is the only transition to `done`; otherwise `dod_incomplete`.
+- **One approval and pull request** (added later): the user approves spec and plan
+  together after the plan check. The approval stores hashes of `spec.md`, `plan.md`
+  and `tasks.md` with the task checkboxes ignored, so any other change needs a new
+  approval. `finish` also requires the pull request link or a documented deviation.
 - **Persistence/resume**: All progress lives in `state.json`; CLI tests spawn
   separate processes per step and state tests round-trip mid-workflow state.
 

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { RelayError } from './errors.mjs'
@@ -8,7 +9,6 @@ export const STATE_VERSION = 1
 export const PHASES = [
   'intake',
   'spec_draft',
-  'spec_approved',
   'planned',
   'implementing',
   'reviewing',
@@ -35,11 +35,19 @@ export const EVENTS = [
 ]
 
 const BLOCKER_KINDS = ['product', 'access', 'dependency', 'technical']
-const EVIDENCE_KINDS = ['file', 'command', 'test', 'diff', 'review', 'report']
+const EVIDENCE_KINDS = ['file', 'command', 'test', 'diff', 'review', 'report', 'pull-request']
 const EVIDENCE_STATUSES = ['pass', 'fail', 'deviation']
-// Fresh-context checks, recorded as review evidence in the phase they guard.
-const CHECK_PHASES = { spec: 'spec_draft', plan: 'planned' }
-const MAX_CHECK_RUNS = 2
+// The user approves the content of these files; from then on it is fixed.
+const APPROVED_FILES = ['spec.md', 'plan.md', 'tasks.md']
+// Fresh-context checks: when they can be recorded, what they read, and whether the approval needs one.
+const CHECKS = {
+  spec: { phases: ['spec_draft', 'planned'], files: ['spec.md'], required: false },
+  plan: { phases: ['planned'], files: APPROVED_FILES, required: true }
+}
+const MAX_FAILED_CHECKS = 2
+const TASK_LINE = /^([ \t]*[-*][ \t]+)\[([ xX])\](?=[ \t])/gm
+const APPROVAL_BOUND_PHASES = ['implementing', 'reviewing', 'validated']
+const APPROVAL_BOUND_EVENTS = ['add_evidence', 'submit_review', 'review_result', 'finish']
 const TERMINAL_PHASES = new Set(['done', 'escalated'])
 
 export function createState(feature, { maxReviewRounds = DEFAULT_LIMITS.maxReviewRounds, now = new Date().toISOString() } = {}) {
@@ -53,6 +61,8 @@ export function createState(feature, { maxReviewRounds = DEFAULT_LIMITS.maxRevie
     maxReviewRounds,
     approvedAt: null,
     approvedBy: null,
+    approvedFiles: null,
+    evidenceFrom: 0,
     assumptions: [],
     blockers: [],
     evidence: [],
@@ -73,18 +83,24 @@ export function openBlockerCount(state) {
   return openBlockers(state).length
 }
 
+/** Evidence since the last requested change. Older entries describe a plan that no longer applies. */
+function currentEvidence(state) {
+  return (state.evidence || []).slice(state.evidenceFrom)
+}
+
 export function hasVerificationEvidence(state) {
-  return (state.evidence || []).some(
+  return currentEvidence(state).some(
     (entry) => (entry.kind === 'test' || entry.kind === 'command') && (entry.status === 'pass' || entry.status === 'deviation')
   )
 }
 
 export function hasReportEvidence(state) {
-  return (state.evidence || []).some((entry) => entry.kind === 'report' && entry.summary)
+  return currentEvidence(state).some((entry) => entry.kind === 'report' && entry.summary)
 }
 
 function lastReview(state) {
-  return state.reviews && state.reviews.length > 0 ? state.reviews[state.reviews.length - 1] : null
+  // The rounds restart when the plan or the reviewed code changes; earlier reviews no longer count.
+  return state.reviewRounds > 0 ? state.reviews.at(-1) : null
 }
 
 function record(state, event, extra = {}) {
@@ -109,15 +125,63 @@ function requireNoOpenBlockers(state, action) {
   }
 }
 
-function checkRuns(state, check) {
-  return state.evidence.filter((entry) => entry.check === check)
+/** Hashes the approved files. Ticking a task off is progress, not a change of the plan. */
+function fingerprint(documents, files = APPROVED_FILES) {
+  return Object.fromEntries(
+    files.map((name) => {
+      let text = documents[name]
+      if (typeof text !== 'string') return [name, null]
+      text = text.replaceAll('\r\n', '\n')
+      if (name === 'tasks.md') text = text.replace(TASK_LINE, '$1[ ]')
+      return [name, createHash('sha256').update(text).digest('hex')]
+    })
+  )
 }
 
-/** A failed first run must be repeated. A failed last run opened a blocker, which the user has decided by now. */
-function requireNoFailedCheck(state, check, action) {
-  const runs = checkRuns(state, check)
-  if (runs.at(-1)?.status === 'fail' && runs.length < MAX_CHECK_RUNS) {
+/** Names the files that differ from a recorded fingerprint. State files of older versions have none. */
+function changedFiles(recorded, documents) {
+  const current = fingerprint(documents)
+  return Object.keys(recorded || {}).filter((name) => recorded[name] !== current[name])
+}
+
+function requireApprovedFiles(state, documents) {
+  const changed = changedFiles(state.approvedFiles, documents)
+  if (changed.length > 0) {
+    fail(
+      'approval_required',
+      `Changed since the approval: ${changed.join(', ')}. Restore the approved content, or run "state request-changes" and get a new approval`,
+      { changed }
+    )
+  }
+}
+
+function requirePlanFiles(documents) {
+  const missing = APPROVED_FILES.filter((name) => !documents[name]?.trim())
+  if (missing.length > 0) fail('files_missing', `Missing or empty: ${missing.join(', ')}`, { missing })
+  if (parseTasks(documents['tasks.md']).total === 0) fail('files_missing', 'tasks.md has no checklist tasks ("- [ ] ...")')
+}
+
+function failedChecks(state, check) {
+  return currentEvidence(state).filter((entry) => entry.check === check && entry.status === 'fail').length
+}
+
+/**
+ * The last check must have passed for the current files. The exception is a
+ * second failure: it opened a blocker, which the user has decided by now.
+ */
+function requireCurrentCheck(state, check, documents, action) {
+  const last = state.evidence.findLast((entry) => entry.check === check)
+  if (!last) {
+    if (!CHECKS[check].required) return
+    fail('check_required', `The ${check} check is due before ${action}: run it with fresh context and record it with "state evidence --kind review --check ${check} --status pass|fail|deviation --summary ..."`, { check })
+  }
+  if (last.status === 'fail') {
+    if (failedChecks(state, check) >= MAX_FAILED_CHECKS) return
     fail('check_required', `The ${check} check failed. Fix the findings and repeat the check once before ${action}`, { check })
+  }
+  const changed = changedFiles(last.content, documents)
+  if (changed.length > 0) {
+    fail('check_required', `Changed since the ${check} check: ${changed.join(', ')}. Repeat the check before ${action}`, { check, changed })
   }
 }
 
@@ -141,24 +205,34 @@ export function parseTasks(markdown) {
   if (typeof markdown !== 'string') return { provided: false, total: 0, checked: 0, unchecked: 0 }
   let checked = 0
   let unchecked = 0
-  for (const line of markdown.split('\n')) {
-    const match = /^\s*[-*]\s+\[( |x|X)\]\s+/.exec(line)
-    if (!match) continue
-    if (match[1].toLowerCase() === 'x') checked += 1
-    else unchecked += 1
+  for (const [, , mark] of markdown.matchAll(TASK_LINE)) {
+    if (mark === ' ') unchecked += 1
+    else checked += 1
   }
   return { provided: true, total: checked + unchecked, checked, unchecked }
 }
 
 /**
- * Definition-of-Done checklist: all Spec Kit tasks checked, verification
- * evidence (test/command pass or documented deviation), independent review
- * pass, final report evidence and no open blockers.
+ * Definition-of-Done checklist: approved files unchanged, all Spec Kit tasks
+ * checked, verification evidence (test/command pass or documented deviation),
+ * independent review pass, final report evidence, pull request (or documented
+ * deviation) and no open blockers.
  */
-export function evaluateDefinitionOfDone(state, { tasksMarkdown } = {}) {
-  const tasks = parseTasks(tasksMarkdown)
+export function evaluateDefinitionOfDone(state, { documents = {} } = {}) {
+  const tasks = parseTasks(documents['tasks.md'])
+  const changed = changedFiles(state.approvedFiles, documents)
+  const pullRequest = currentEvidence(state).findLast((entry) => entry.kind === 'pull-request')
   const review = lastReview(state)
   const checks = [
+    {
+      id: 'approval_current',
+      ok: Boolean(state.approvedAt) && changed.length === 0,
+      detail: !state.approvedAt
+        ? 'spec and plan are not approved'
+        : changed.length > 0
+          ? `changed since the approval: ${changed.join(', ')}`
+          : `approved by ${state.approvedBy}`
+    },
     {
       id: 'tasks_complete',
       ok: tasks.provided && tasks.total > 0 && tasks.unchecked === 0,
@@ -184,6 +258,13 @@ export function evaluateDefinitionOfDone(state, { tasksMarkdown } = {}) {
       detail: 'needs evidence kind "report" with the final report summary'
     },
     {
+      id: 'pull_request',
+      ok: Boolean(pullRequest),
+      detail: pullRequest
+        ? pullRequest.url || `none, because: ${pullRequest.summary}`
+        : 'needs evidence kind "pull-request" with the link, or status deviation with the reason why there is none'
+    },
+    {
       id: 'no_open_blockers',
       ok: openBlockerCount(state) === 0,
       detail: `${openBlockerCount(state)} open blocker(s)`
@@ -192,11 +273,29 @@ export function evaluateDefinitionOfDone(state, { tasksMarkdown } = {}) {
   return { ok: checks.every((check) => check.ok), checks, tasks }
 }
 
+/** Brings a state file of an older version up to date. */
+function upgradeState(state) {
+  for (const list of ['evidence', 'blockers', 'assumptions', 'reviews']) {
+    if (!Array.isArray(state[list])) state[list] = []
+  }
+  // The approval used to cover only the spec and came before the plan. A running
+  // build keeps it; before the build, spec and plan are approved together.
+  for (const key of ['phase', 'previousPhase']) {
+    if (state[key] === 'spec_approved') state[key] = 'spec_draft'
+  }
+  const phase = state.phase === 'blocked' ? state.previousPhase : state.phase
+  if (!state.approvedFiles && ['spec_draft', 'planned'].includes(phase)) {
+    state.approvedAt = null
+    state.approvedBy = null
+  }
+}
+
 /**
  * Pure state machine transition. Returns a new state plus a small result object
- * describing what the caller should do next.
+ * describing what the caller should do next. "documents" holds the current text
+ * of spec.md, plan.md and tasks.md (see readDocuments).
  */
-export function transition(previousState, event, { now = new Date().toISOString() } = {}) {
+export function transition(previousState, event, { now = new Date().toISOString(), documents = {} } = {}) {
   if (!event || typeof event.type !== 'string') {
     fail('invalid_event', 'Event needs a "type" string')
   }
@@ -204,10 +303,7 @@ export function transition(previousState, event, { now = new Date().toISOString(
     fail('invalid_event', `Unknown event "${event.type}". Available: ${EVENTS.join(', ')}`)
   }
   const state = structuredClone(previousState)
-  if (!Array.isArray(state.evidence)) state.evidence = []
-  if (!Array.isArray(state.blockers)) state.blockers = []
-  if (!Array.isArray(state.assumptions)) state.assumptions = []
-  if (!Array.isArray(state.reviews)) state.reviews = []
+  upgradeState(state)
   const payload = event.payload || {}
   let result = { event: event.type }
 
@@ -215,47 +311,62 @@ export function transition(previousState, event, { now = new Date().toISOString(
     fail('invalid_transition', `Workflow is already finished in phase "${state.phase}"`, { phase: state.phase, event: event.type })
   }
 
+  const activePhase = state.phase === 'blocked' ? state.previousPhase : state.phase
+  if (APPROVAL_BOUND_PHASES.includes(activePhase) && APPROVAL_BOUND_EVENTS.includes(event.type)) {
+    requireApprovedFiles(state, documents)
+  }
+
   switch (event.type) {
     case 'spec_draft': {
       requirePhase(state, ['intake'], event.type)
       state.phase = 'spec_draft'
-      result.next = 'run the spec check if the spec is large or risky, then present the spec for explicit approval'
+      result.next = 'run the spec check if the spec is large or risky, then create plan and tasks and run plan_ready'
       break
     }
     case 'request_changes': {
-      requirePhase(state, ['spec_draft'], event.type)
+      requirePhase(state, ['spec_draft', 'planned', ...APPROVAL_BOUND_PHASES], event.type)
+      state.phase = 'spec_draft'
       state.specRevisions += 1
-      result.next = 'revise spec and present again'
-      break
-    }
-    case 'approve_spec': {
-      requireNoOpenBlockers(state, 'approving the spec')
-      requirePhase(state, ['spec_draft'], event.type)
-      requireNoFailedCheck(state, 'spec', 'approving the spec')
-      state.phase = 'spec_approved'
-      state.approvedAt = now
-      state.approvedBy = payload.by || 'user'
-      result.next = 'create plan and tasks, then implement'
+      state.reviewRounds = 0
+      state.approvedAt = null
+      state.approvedBy = null
+      state.approvedFiles = null
+      state.evidenceFrom = state.evidence.length
+      result.next = 'revise the spec or the plan, then plan_ready, plan check and a new approval'
       break
     }
     case 'plan_ready': {
-      requireNoOpenBlockers(state, 'creating the implementation plan')
-      requirePhase(state, ['spec_approved'], event.type)
+      requireNoOpenBlockers(state, 'finishing the plan')
+      requirePhase(state, ['spec_draft'], event.type)
+      requirePlanFiles(documents)
+      requireCurrentCheck(state, 'spec', documents, 'finishing the plan')
       state.phase = 'planned'
-      result.next = 'run the plan check, record it as evidence, then start implementation'
+      result.next = 'run the plan check, record it as evidence, then present spec and plan together for approval'
+      break
+    }
+    case 'approve_spec': {
+      requireNoOpenBlockers(state, 'the approval')
+      requirePhase(state, ['planned'], event.type)
+      requirePlanFiles(documents)
+      for (const check of Object.keys(CHECKS)) requireCurrentCheck(state, check, documents, 'the approval')
+      state.approvedAt = now
+      state.approvedBy = payload.by || 'user'
+      state.approvedFiles = fingerprint(documents)
+      result.next = 'start_implementation, then work on without asking until the pull request is open'
       break
     }
     case 'start_implementation': {
+      // From "validated": the code has to change once more, for example because CI fails.
+      const reopened = state.phase === 'validated'
       if (!state.approvedAt) {
-        fail('approval_required', 'Implementation requires explicit spec approval first', { phase: state.phase })
+        fail('approval_required', 'Implementation requires the explicit approval of spec and plan first', { phase: state.phase })
       }
       requireNoOpenBlockers(state, 'starting implementation')
-      requirePhase(state, ['planned'], event.type)
-      if (checkRuns(state, 'plan').length === 0) {
-        fail('check_required', 'Implementation needs the plan check first: run it with fresh context and record it with "state evidence --kind review --check plan --status pass|fail|deviation --summary ..."', { check: 'plan' })
-      }
-      requireNoFailedCheck(state, 'plan', 'starting implementation')
+      requirePhase(state, ['planned', 'validated'], event.type)
+      requireApprovedFiles(state, documents)
+      requireCurrentCheck(state, 'plan', documents, 'starting implementation')
       state.phase = 'implementing'
+      if (reopened) state.reviewRounds = 0
       result.next = 'coordinator implements tasks with the cheap model and records evidence'
       break
     }
@@ -277,20 +388,21 @@ export function transition(previousState, event, { now = new Date().toISOString(
       const entry = { id: `E${state.evidence.length + 1}`, kind, summary, at: now }
       if (payload.check !== undefined) {
         const { check, status } = payload
-        if (kind !== 'review' || !Object.hasOwn(CHECK_PHASES, check) || !EVIDENCE_STATUSES.includes(status)) {
-          fail('invalid_payload', `A check needs kind "review", "check" one of: ${Object.keys(CHECK_PHASES).join(', ')} and "status" one of: ${EVIDENCE_STATUSES.join(', ')}`)
+        if (kind !== 'review' || !Object.hasOwn(CHECKS, check) || !EVIDENCE_STATUSES.includes(status)) {
+          fail('invalid_payload', `A check needs kind "review", "check" one of: ${Object.keys(CHECKS).join(', ')} and "status" one of: ${EVIDENCE_STATUSES.join(', ')}`)
         }
         // The questions a check raises may already have blocked its phase.
-        if (state.phase !== 'blocked' || state.previousPhase !== CHECK_PHASES[check]) {
-          requirePhase(state, [CHECK_PHASES[check]], `${check} check`)
+        if (state.phase !== 'blocked' || !CHECKS[check].phases.includes(state.previousPhase)) {
+          requirePhase(state, CHECKS[check].phases, `${check} check`)
         }
-        const run = checkRuns(state, check).length + 1
-        if (run > MAX_CHECK_RUNS) {
-          fail('check_limit', `The ${check} check already ran ${MAX_CHECK_RUNS} times; the user decides how to continue`, { check })
+        const failed = failedChecks(state, check)
+        if (failed >= MAX_FAILED_CHECKS) {
+          fail('check_limit', `The ${check} check already failed ${MAX_FAILED_CHECKS} times; the user decides how to continue. Their change starts with "state request-changes"`, { check })
         }
         entry.check = check
         entry.status = status
-        if (status === 'fail' && run === MAX_CHECK_RUNS) {
+        entry.content = fingerprint(documents, CHECKS[check].files)
+        if (status === 'fail' && failed + 1 === MAX_FAILED_CHECKS) {
           result.blocker = openBlocker(state, 'product', `${check} check failed twice: ${summary}`, now)
           result.next = 'ask the user how to continue, then resolve_blocker'
         }
@@ -320,6 +432,13 @@ export function transition(previousState, event, { now = new Date().toISOString(
           fail('invalid_payload', `Evidence kind "${kind}" needs non-empty "files"`)
         }
         entry.files = normalized
+      } else if (kind === 'pull-request') {
+        requirePhase(state, ['validated'], 'pull-request evidence')
+        const { url, status } = payload
+        const isLink = typeof url === 'string' && /^https?:\/\/[^\s/]+\/\S+$/.test(url)
+        if (isLink && status === undefined) entry.url = url
+        else if (url === undefined && status === 'deviation') entry.status = status
+        else fail('invalid_payload', 'Pull request evidence needs "url" with the link. Only if none is possible: status "deviation" and the reason as "summary"')
       } else if (typeof payload.path === 'string' && payload.path.trim()) {
         entry.path = payload.path.trim()
       }
@@ -329,7 +448,7 @@ export function transition(previousState, event, { now = new Date().toISOString(
     }
     case 'submit_review': {
       requirePhase(state, ['implementing'], event.type)
-      const reviewable = state.evidence.some((entry) => ['test', 'command', 'file', 'diff'].includes(entry.kind))
+      const reviewable = currentEvidence(state).some((entry) => ['test', 'command', 'file', 'diff'].includes(entry.kind))
       if (!reviewable) {
         fail('evidence_required', 'Record at least one test, command, file or diff evidence entry before submitting for review', {
           phase: state.phase
@@ -358,7 +477,7 @@ export function transition(previousState, event, { now = new Date().toISOString(
       if (verdict === 'pass') {
         state.phase = 'validated'
         result.action = 'validated'
-        result.next = 'record report evidence, run state dod, then state finish with tasks.md'
+        result.next = 'open the pull request, record it and the report as evidence, then state finish; never merge'
       } else if (round >= state.maxReviewRounds) {
         state.phase = 'escalated'
         result.action = 'escalated'
@@ -431,7 +550,7 @@ export function transition(previousState, event, { now = new Date().toISOString(
     }
     case 'finish': {
       requirePhase(state, ['validated'], event.type)
-      const dod = evaluateDefinitionOfDone(state, { tasksMarkdown: payload.tasksMarkdown })
+      const dod = evaluateDefinitionOfDone(state, { documents })
       result.dod = dod
       if (!dod.ok) {
         const missing = dod.checks.filter((check) => !check.ok).map((check) => `${check.id}: ${check.detail}`)
@@ -439,7 +558,7 @@ export function transition(previousState, event, { now = new Date().toISOString(
       }
       state.phase = 'done'
       result.action = 'done'
-      result.next = 'write the final report with result, evidence, assumptions, open points and reviewer verdict'
+      result.next = 'push the final state files to the pull request, then send the final report; merging is up to the user'
       break
     }
     case 'escalate': {
@@ -501,6 +620,16 @@ export function writeBlockersFile(featureDir, state) {
   const file = blockersPath(featureDir)
   fs.writeFileSync(file, renderBlockersMarkdown(state), 'utf8')
   return file
+}
+
+/** Reads the files the approval covers; a missing file is null. */
+export function readDocuments(featureDir, tasksFile = path.join(featureDir, 'tasks.md')) {
+  return Object.fromEntries(
+    APPROVED_FILES.map((name) => {
+      const file = name === 'tasks.md' ? tasksFile : path.join(featureDir, name)
+      return [name, fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null]
+    })
+  )
 }
 
 export function loadState(featureDir) {
@@ -567,7 +696,7 @@ export function describeState(state) {
     lines.push(`  assumption (${assumption.kind}): ${assumption.text}`)
   }
   for (const entry of state.evidence || []) {
-    lines.push(`  evidence ${entry.id} [${entry.kind}${entry.check ? `:${entry.check}` : ''}${entry.status ? `/${entry.status}` : ''}]: ${entry.summary}`)
+    lines.push(`  evidence ${entry.id} [${entry.kind}${entry.check ? `:${entry.check}` : ''}${entry.status ? `/${entry.status}` : ''}]: ${entry.summary}${entry.url ? ` ${entry.url}` : ''}`)
   }
   for (const review of state.reviews) {
     lines.push(`  review #${review.round}: ${review.verdict}${review.note ? ` - ${review.note}` : ''}`)
